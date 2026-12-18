@@ -1,6 +1,3 @@
 [toolchain]
-# Pinned rather than `stable`: the workspace's `rust-version = "1.100"` needs a rustc at least
-# that new, and a rolling channel silently drifts past (or, on a machine whose stable cannot
-# update, behind) it. Bump this together with `rust-version` in Cargo.toml.
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]

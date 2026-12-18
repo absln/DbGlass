@@ -6,8 +6,8 @@ not a later refactor.
 
 ## Repository layout (Cargo workspace)
 
-- Root files: `AGENTS.md`, `README.md` / `README_zh.md`, and the changelog pair `CHANGELOG.md` /
-  `CHANGELOG_zh.md` — **every version change is recorded in both changelogs** (see Commands).
+- Root files: `AGENTS.md`, the Chinese `README.md`, and the Chinese `CHANGELOG_zh.md` — **every
+  version change is recorded in the Chinese changelog** (see Commands). Documentation is Chinese-only.
 - `crates/dbglass-core` — engine-agnostic domain: `Driver`/`Connection` traits, models
   (`CellValue`, `ConnectionProfile`, `TablePage`, ...), `Error`, `DriverRegistry`.
   **No sqlx / GPUI / OS dependencies here.**
@@ -352,29 +352,20 @@ not a later refactor.
   bump one because changes landed, do not pick the number yourself, and do not tag, re-tag or delete
   a release unbidden. Write a version's section when (and only when) that version is bumped on
   request.
-- **Every version change is recorded in both changelogs — no exceptions.** The moment the workspace
-  version in the root `Cargo.toml` changes, the same commit writes that version's section into
-  **both** `CHANGELOG.md` and `CHANGELOG_zh.md` (newest first, Keep-a-Changelog headings — Added /
-  Changed / Fixed, translated in the Chinese file) describing what the version brings. **Keep entries
-  short: one line per change, user-visible outcome only** — no implementation detail, no file names,
-  no restating the issue; the section becomes the GitHub release notes verbatim, so a long entry
-  makes an overlong release. **Each file stays in its own language**: `CHANGELOG.md` is English
-  throughout — a UI label is quoted in its English form as `locales/en.yml` has it (选项 → 关于 is
-  written `Options → About`) — and
-  `CHANGELOG_zh.md` is Chinese throughout. The only exceptions are the language-switcher line, the
-  name of the other language, engine/product names, identifiers, file paths and code spans. Never
-  paste a Chinese label into the English file (or an English label into the Chinese one) just because
-  that is what the UI, an issue or a commit message called it; a test
-  (`crates/dbglass-app/src/app/changelog.rs`) fails on CJK anywhere else in `CHANGELOG.md`. Those
-  files (English and Simplified Chinese) are the single source
-  of the version's own notes: the release job publishes a link-only body pointing at them
-  (`CHANGELOG.md`, `CHANGELOG_zh.md`) and fails when either
-  must-have file lacks the section, alongside its tag-vs-`Cargo.toml` check. 选项 → 关于
-  fetches the newer release's section — never this build's own — from the changelog for the UI
-  language (`changelog_file`), falls back to English when that language has no file or its translation
-  lags, and leaves the 更新日志 section off the page entirely while this build is the newest release
-  (`crates/dbglass-app/src/app/changelog.rs`). The release body is never the notes; the app only
-  reads it as a fallback for a hand-written release, and the workflow's link-only body is ignored
+- **Every version change is recorded in the Chinese changelog — no exceptions.** The moment the
+  workspace version in the root `Cargo.toml` changes, the same commit writes that version's section
+  into `CHANGELOG_zh.md` (newest first, Keep-a-Changelog headings — 新增 / 变更 / 修复) describing
+  what the version brings. **Keep entries short: one line per change, user-visible outcome only** —
+  no implementation detail, no file names, no restating the issue; the section becomes the GitHub
+  release notes verbatim, so a long entry makes an overlong release. The file stays in Chinese
+  throughout; the only exceptions are engine/product names, identifiers, file paths and code spans.
+  `CHANGELOG_zh.md` is the single source of the version's own notes: the release job publishes a
+  link-only body pointing at it and fails when the section is missing, alongside its
+  tag-vs-`Cargo.toml` check. 选项 → 关于 fetches the newer release's section — never this build's
+  own — from that changelog (`changelog::version_notes`), and leaves the 更新日志 section off the page
+  entirely while this build is the newest release (`crates/dbglass-app/src/app/changelog.rs`). The
+  release body is never the notes; the app only reads it as a fallback for a hand-written release,
+  and the workflow's link-only body is ignored
   (`update.rs::release_notes` → `changelog::version_notes`). A version bump with no changelog entry
   therefore fails the app's own test (`changelog.rs`) as well as the release job — write the entry
   with the bump, never after it.

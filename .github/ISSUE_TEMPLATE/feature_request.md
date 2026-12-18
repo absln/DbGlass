@@ -1,13 +1,13 @@
 ---
-name: Feature request
-about: Suggest an idea for this project
+name: 功能建议
+about: 为本项目提出想法
 title: ''
 labels: feature
 assignees: ''
 
 ---
 
-**1.Feature Description / 功能描述**
+**1. 功能描述**
 
 
-**2.Database Version / 数据库版本**
+**2. 数据库版本**
