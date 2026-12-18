@@ -289,10 +289,8 @@ pub(super) fn popup_menu_layer(
             .child(view),
     )
     .with_priority(gpui_kit::base::POPUP_PRIORITY)
-    // A context menu near the window's edge opens past it like a native one: on a platform that
-    // can draw outside the window the layer becomes its own surface, and the anchored element
-    // snaps to the screen's visible area instead of the window.
-    .beyond_window()
+    // Official GPUI 0.3.0 keeps deferred layers inside the window: `Deferred::beyond_window()`
+    // only exists on the gpui-fast backend. Popups still anchor and snap inside the window.
 }
 
 /// A small square icon button, the shared chrome for the filter/sort builders' row actions.

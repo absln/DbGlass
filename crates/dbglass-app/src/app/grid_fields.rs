@@ -623,7 +623,6 @@ impl GridView {
 
         deferred(panel)
             .with_priority(FIELD_FILTER_POPUP_PRIORITY)
-            .beyond_window()
             .into_any_element()
     }
 

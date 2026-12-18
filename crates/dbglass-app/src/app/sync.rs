@@ -5949,9 +5949,7 @@ impl AppView {
                 .text_color(rgb(theme.text_muted))
                 .child(t!("sync.options.limit", rows = SYNC_MAX_ROWS).to_string()),
         );
-        let popup = deferred(panel)
-            .with_priority(SYNC_POPUP_PRIORITY)
-            .beyond_window();
+        let popup = deferred(panel).with_priority(SYNC_POPUP_PRIORITY);
         div()
             .absolute()
             .inset_0()

@@ -1252,7 +1252,6 @@ impl TableDesignView {
             }));
         deferred(popup.child(list))
             .with_priority(100)
-            .beyond_window()
             .into_any_element()
     }
 
@@ -1425,7 +1424,6 @@ impl TableDesignView {
 
         deferred(popup)
             .with_priority(100)
-            .beyond_window()
             .into_any_element()
     }
 
@@ -3026,7 +3024,6 @@ impl TableDesignView {
             .child(options);
         deferred(popup)
             .with_priority(100)
-            .beyond_window()
             .into_any_element()
     }
 
@@ -3107,7 +3104,6 @@ impl TableDesignView {
             }));
         deferred(popup.child(options))
             .with_priority(100)
-            .beyond_window()
             .into_any_element()
     }
 
@@ -3455,7 +3451,6 @@ impl TableDesignView {
 
         deferred(panel)
             .with_priority(100)
-            .beyond_window()
             .into_any_element()
     }
 
@@ -3525,7 +3520,6 @@ impl TableDesignView {
             }));
         deferred(popup.child(list))
             .with_priority(100)
-            .beyond_window()
             .into_any_element()
     }
 
@@ -3582,7 +3576,6 @@ impl TableDesignView {
             }));
         deferred(popup.child(options))
             .with_priority(100)
-            .beyond_window()
             .into_any_element()
     }
 
@@ -3697,7 +3690,6 @@ impl TableDesignView {
             }));
         deferred(popup.child(list))
             .with_priority(100)
-            .beyond_window()
             .into_any_element()
     }
 

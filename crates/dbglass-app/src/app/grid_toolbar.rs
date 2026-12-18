@@ -1503,7 +1503,6 @@ impl GridView {
             .child(footer);
         deferred(panel)
             .with_priority(FILTER_DATE_POPUP_PRIORITY)
-            .beyond_window()
             .into_any_element()
     }
 
