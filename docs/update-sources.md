@@ -144,9 +144,9 @@ fn manifest_urls(source: UpdateSource) -> [&'static str; 2] {
 `fetch_repo_file(file, source)` 改为读取普通文件而不是 `api.github.com`，回退顺序相同
 （contents API 保留为最后手段）：
 
-- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG.md`（以及 `CHANGELOG_zh.md`；
-  `Sync to CNB` 会镜像分支，因此无需额外的发布资源）。
-- GitHub：`https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG.md`。
+- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG_zh.md`（`Sync to CNB` 会镜像
+  分支，因此无需额外的发布资源）。
+- GitHub：`https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md`。
 
 `changelog::version_notes(version, language, fetch)` 保持不变，只替换读取器。这去掉了第二次
 REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况下也能工作。
@@ -282,7 +282,7 @@ REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况�
 - 手工测试：关于 → 检查更新，把 `https_proxy` 指向某个来源的失效端点，确认另一个来源仍能响应；
   分别从两个来源各安装一次；macOS 的 bundle 与裸安装都保持完好。
 - CI：用已有标签 `workflow_dispatch` 触发镜像 job，然后 `curl` 稳定的 CNB
-  `latest.json`、镜像后的 `CHANGELOG.md` 原始文件和一个归档包；核对 `Content-Length` 与摘要。
+  `latest.json`、镜像后的 `CHANGELOG_zh.md` 原始文件和一个归档包；核对 `Content-Length` 与摘要。
 - 合入前执行 `cargo fmt --all`、`cargo build`、`cargo test --workspace`、
   `cargo clippy --workspace --all-targets -- -D warnings`（依 AGENTS.md）。
 

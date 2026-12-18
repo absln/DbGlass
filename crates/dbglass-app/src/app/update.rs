@@ -1144,11 +1144,11 @@ mod tests {
 
     #[test]
     fn a_link_only_release_body_is_not_shown_as_notes() {
-        // The release job now publishes only links to the changelogs (see release.yml); 关于 must
-        // not render them as notes. A hand-written body still says something worth reading when no
-        // changelog documents the version (the injected reader finds nothing here).
+        // The release job now publishes only a link to the Chinese changelog (see release.yml);
+        // 关于 must not render it as notes. A hand-written body still says something worth reading
+        // when no changelog documents the version (the injected reader finds nothing here).
         let links = format!(
-            "{}\n### Changelog\n\n- [English](https://example.com/CHANGELOG.md)\n",
+            "{}\n### 更新日志\n\n- [简体中文](https://example.com/CHANGELOG_zh.md)\n",
             changelog::CHANGELOG_LINKS_MARKER
         );
         assert_eq!(

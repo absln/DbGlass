@@ -27,6 +27,7 @@ version = "0.1.27"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
+repository = "https://github.com/absln/dbglass"
 authors = ["zhumingwu"]
 
 [workspace.dependencies]

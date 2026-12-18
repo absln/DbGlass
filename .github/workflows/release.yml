@@ -209,21 +209,23 @@ jobs:
         run: |
           $ver = $env:GITHUB_REF_NAME -replace '^v', ''
           $name = "DbGlass-$ver-${{ matrix.platform }}.zip"
-          Compress-Archive -Path "target/${{ matrix.target }}/release/DbGlass.exe" -DestinationPath $name
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "target/${{ matrix.target }}/release/DbGlass.exe" -DestinationPath "dist/$name"
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
           ver="${GITHUB_REF_NAME#v}"
           name="DbGlass-${ver}-${{ matrix.platform }}.tar.gz"
-          tar -czf "$name" -C "target/${{ matrix.target }}/release" DbGlass
-          ls -lh "$name"
+          mkdir -p dist
+          tar -czf "dist/$name" -C "target/${{ matrix.target }}/release" DbGlass
+          ls -lh "dist/$name"
 
       - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
           name: DbGlass-${{ matrix.platform }}
-          path: DbGlass-*
+          path: dist/DbGlass-*
           if-no-files-found: error
 
   release:
@@ -256,8 +258,8 @@ jobs:
 
       # The updater reads this static manifest instead of GitHub's rate-limited REST API (see
       # `docs/update-sources.md` and `crates/dbglass-app/src/app/update.rs`). It is the only extra
-      # asset beside the six archives: 关于's 更新日志 is read from the changelogs in the repository
-      # (both sources serve them as plain files), so the release page stays a download list.
+      # asset beside the six archives: 关于's 更新日志 is read from the single Chinese changelog in
+      # the repository (both sources serve it as a plain file), so the release page stays a download list.
       # `sync-cnb.yml` re-mints the same manifest with CNB asset URLs for the mirror.
       - name: Build the updater manifest
         run: |
@@ -270,11 +272,9 @@ jobs:
             --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
             --out dist/latest.json
 
-      # The release body only links to the per-language changelogs: the app reads the notes from the
-      # file matching the UI language (see `crates/dbglass-app/src/app/changelog.rs`), so adding a
-      # language never grows the body. The English and Chinese files must still document this
-      # version — English is every language's fallback, and the repository's rule is that both carry
-      # every version. Any other CHANGELOG_*.md is linked as it appears.
+      # The release body only links to the single Chinese changelog: the app reads the notes from
+      # that file in every UI language (see `crates/dbglass-app/src/app/changelog.rs`). It must
+      # document this version, or 关于 has nothing to show for a newer release.
       - name: Build the release notes from the changelog links
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -285,26 +285,15 @@ jobs:
               inside { print }
             ' "$1"
           }
-          for file in CHANGELOG.md CHANGELOG_zh.md; do
-            if [ -z "$(section "$file")" ]; then
-              echo "::error::$file has no section for $version — add it before tagging"
-              exit 1
-            fi
-          done
-          declare -A labels=(
-            ["CHANGELOG.md"]="English"
-            ["CHANGELOG_zh.md"]="简体中文"
-          )
+          if [ ! -f CHANGELOG_zh.md ] || [ -z "$(section CHANGELOG_zh.md 2>/dev/null)" ]; then
+            echo "::error::CHANGELOG_zh.md has no section for $version — add it before tagging"
+            exit 1
+          fi
           {
             echo "<!-- dbglass:changelog -->"
-            echo "### Changelog"
+            echo "### 更新日志"
             echo
-            for file in CHANGELOG.md CHANGELOG_*.md; do
-              [ -f "$file" ] || continue
-              label="${labels[$file]:-${file#CHANGELOG_}}"
-              label="${label%.md}"
-              echo "- [$label](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/${file})"
-            done
+            echo "- [简体中文](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG_zh.md)"
           } > release-notes.md
           cat release-notes.md
 
