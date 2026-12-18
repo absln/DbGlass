@@ -1,0 +1,14 @@
+/target
+# Release packages built by packaging/windows/build.ps1.
+/dist
+# Machine-local CPU throttle for cargo (see .cargo/config.toml); not shared.
+.cargo/config.toml
+**/*.rs.bk
+*.pdb
+.DS_Store
+# Generated build shim (see AGENTS.md "Gotchas"); the source `tools/fxc-shim/fxc.c` is tracked.
+fxc.exe
+# Local AI-assistant scratch/memory; not part of the project.
+.workbuddy-ai/
+# Machine-local docker database credentials (see DATABASES.local.md); contains passwords.
+DATABASES.local.md

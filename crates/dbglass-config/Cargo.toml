@@ -1,0 +1,23 @@
+[package]
+name = "dbglass-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+dbglass-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+directories.workspace = true
+chacha20poly1305.workspace = true
+base64.workspace = true
+quick-xml.workspace = true
+aes.workspace = true
+cbc.workspace = true
+blowfish.workspace = true
+sha1.workspace = true
+hex.workspace = true

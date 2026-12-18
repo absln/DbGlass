@@ -1,0 +1,17 @@
+[package]
+name = "dbglass-sqlite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+dbglass-core.workspace = true
+async-trait.workspace = true
+sqlx = { workspace = true, features = ["sqlite"] }
+
+[dev-dependencies]
+tokio.workspace = true
+sqlx = { workspace = true, features = ["sqlite"] }

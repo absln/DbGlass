@@ -1,0 +1,1292 @@
+//! SQL language helpers built on mature third-party crates: `sqlparser` for tokenizing /
+//! keyword metadata and `sqlformat` for beautifying, so the app does not hand-roll a SQL lexer.
+
+use sqlparser::dialect::{Dialect, GenericDialect, MySqlDialect, OracleDialect, PostgreSqlDialect};
+use sqlparser::keywords::Keyword;
+use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer, Whitespace};
+
+use dbglass_core::{DriverDialect, RoutineKind};
+
+/// The `sqlparser` dialect family for an engine. Engines without a dedicated mapping fall back to
+/// the permissive generic dialect (which at least understands `"`-quoted identifiers).
+pub fn sqlparser_dialect(dialect: DriverDialect) -> Box<dyn Dialect> {
+    match dialect {
+        DriverDialect::Mysql => Box::new(MySqlDialect {}),
+        DriverDialect::Postgres => Box::new(PostgreSqlDialect {}),
+        DriverDialect::Oracle => Box::new(OracleDialect {}),
+        DriverDialect::SqlServer
+        | DriverDialect::Sqlite
+        | DriverDialect::ClickHouse
+        | DriverDialect::Generic => Box::new(GenericDialect {}),
+    }
+}
+
+/// Whether the engine qualifies object names with a schema (`schema.name`) rather than a database.
+/// SQL Server, PostgreSQL and Oracle all nest the tree as database → schema → objects, and their
+/// `CREATE ... VIEW`/routine names parse as schema-qualified.
+pub fn is_schema_qualified(dialect: DriverDialect) -> bool {
+    matches!(dialect, DriverDialect::Postgres | DriverDialect::Oracle)
+}
+
+/// A coarse token category used only for syntax coloring.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SqlToken {
+    Keyword,
+    Identifier,
+    String,
+    Number,
+    Comment,
+}
+
+/// A byte range of `sql` together with the category used to color it.
+#[derive(Clone, Copy, Debug)]
+pub struct SqlSpan {
+    pub start: usize,
+    pub end: usize,
+    pub token: SqlToken,
+}
+
+/// Tokenize `sql` with the MySQL dialect and return the colorable spans.
+pub fn highlight(sql: &str) -> Vec<SqlSpan> {
+    highlight_for(sql, &MySqlDialect {})
+}
+
+/// Tokenize `sql` with `dialect` and return the colorable spans.
+pub fn highlight_for(sql: &str, dialect: &dyn Dialect) -> Vec<SqlSpan> {
+    if sql.is_empty() {
+        return Vec::new();
+    }
+
+    let mut tokenizer = Tokenizer::new(dialect, sql);
+    let Ok(tokens) = tokenizer.tokenize_with_location() else {
+        return Vec::new();
+    };
+
+    let starts = line_starts(sql);
+    let mut spans = Vec::new();
+    for TokenWithSpan { token, span } in tokens {
+        let Some(kind) = classify(&token) else {
+            continue;
+        };
+        let start = location_to_offset(sql, &starts, span.start);
+        let end = location_to_offset(sql, &starts, span.end);
+        if start < end && end <= sql.len() {
+            spans.push(SqlSpan {
+                start,
+                end,
+                token: kind,
+            });
+        }
+    }
+    spans
+}
+
+/// Beautify `sql` using `sqlformat` (uppercasing keywords).
+pub fn format(sql: &str) -> String {
+    sqlformat::format(
+        sql,
+        &sqlformat::QueryParams::None,
+        &sqlformat::FormatOptions {
+            uppercase: Some(true),
+            ..Default::default()
+        },
+    )
+}
+
+/// Every keyword understood by `sqlparser`, used as completion candidates.
+pub fn keywords() -> &'static [&'static str] {
+    sqlparser::keywords::ALL_KEYWORDS
+}
+
+/// The keywords SQL is actually written with, **in the order completion offers them**: the list is
+/// the priority, most-typed first, so `se` leads with `SELECT` (not `SET`) and `fr` with `FROM`
+/// (not `FRAME_ROW`/`FREE`/`FREEZE`). Keywords outside this list follow, closest match first.
+pub const COMMON_KEYWORDS: &[&str] = &[
+    "SELECT",
+    "FROM",
+    "WHERE",
+    "AND",
+    "OR",
+    "AS",
+    "ON",
+    "JOIN",
+    "IN",
+    "IS",
+    "NOT",
+    "NULL",
+    "LIKE",
+    "BETWEEN",
+    "ORDER",
+    "BY",
+    "GROUP",
+    "HAVING",
+    "LIMIT",
+    "OFFSET",
+    "DISTINCT",
+    "UNION",
+    "ALL",
+    "EXISTS",
+    "CASE",
+    "WHEN",
+    "THEN",
+    "ELSE",
+    "END",
+    "INSERT",
+    "INTO",
+    "VALUES",
+    "UPDATE",
+    "SET",
+    "DELETE",
+    "CREATE",
+    "TABLE",
+    "ALTER",
+    "DROP",
+    "LEFT",
+    "RIGHT",
+    "INNER",
+    "OUTER",
+    "FULL",
+    "CROSS",
+    "USING",
+    "PRIMARY",
+    "KEY",
+    "FOREIGN",
+    "REFERENCES",
+    "UNIQUE",
+    "DEFAULT",
+    "ASC",
+    "DESC",
+    "WITH",
+    "CAST",
+    "INDEX",
+    "VIEW",
+    "DATABASE",
+    "USE",
+];
+
+/// Whether `keyword` is one of [`COMMON_KEYWORDS`]. The comparison ignores case: `sqlparser`'s
+/// list is upper-case while dialects differ in how they spell the same word.
+pub fn is_common_keyword(keyword: &str) -> bool {
+    COMMON_KEYWORDS
+        .iter()
+        .any(|common| common.eq_ignore_ascii_case(keyword))
+}
+
+/// Keywords that end a `SELECT`'s table list.
+const FROM_CLAUSE_END: &[&str] = &[
+    "WHERE",
+    "GROUP",
+    "HAVING",
+    "WINDOW",
+    "QUALIFY",
+    "ORDER",
+    "LIMIT",
+    "OFFSET",
+    "FETCH",
+    "FOR",
+    "UNION",
+    "EXCEPT",
+    "INTERSECT",
+    "MINUS",
+    "RETURNING",
+];
+
+/// If `sql` is a simple `SELECT ... FROM <one table>` with no joins, return the table's
+/// optional schema and name. Used to decide whether a query result can be edited in place.
+pub fn infer_single_table_for(
+    sql: &str,
+    dialect: DriverDialect,
+) -> Option<(Option<String>, String)> {
+    let boxed = sqlparser_dialect(dialect);
+    let mut tokenizer = Tokenizer::new(boxed.as_ref(), sql);
+    let tokens = tokenizer.tokenize().ok()?;
+    let meaningful: Vec<&Token> = tokens
+        .iter()
+        .filter(|token| !matches!(token, Token::Whitespace(_)) && !matches!(token, Token::EOF))
+        .collect();
+
+    if meaningful
+        .iter()
+        .filter(|token| is_keyword(token, "FROM"))
+        .count()
+        != 1
+    {
+        return None;
+    }
+    if meaningful.iter().any(|token| is_keyword(token, "UNION")) {
+        return None;
+    }
+
+    let from = meaningful
+        .iter()
+        .position(|token| is_keyword(token, "FROM"))?;
+
+    // The table list runs from `FROM` to the next clause keyword. A comma there separates a
+    // second table (`FROM t1, t2`); commas after that clause belong to the rest of the statement
+    // (`LIMIT 0,1000`, `IN (1,2)`, `ORDER BY a, b`) and must not make the query read-only.
+    let from_end = meaningful[from + 1..]
+        .iter()
+        .position(|token| {
+            FROM_CLAUSE_END
+                .iter()
+                .any(|keyword| is_keyword(token, keyword))
+        })
+        .map(|offset| from + 1 + offset)
+        .unwrap_or(meaningful.len());
+    if meaningful[from..from_end]
+        .iter()
+        .any(|token| is_keyword(token, "JOIN") || matches!(token, Token::Comma))
+    {
+        return None;
+    }
+
+    let first = match meaningful.get(from + 1)? {
+        Token::Word(word) => word,
+        _ => return None,
+    };
+    if matches!(meaningful.get(from + 2), Some(Token::LParen)) {
+        return None;
+    }
+
+    if matches!(meaningful.get(from + 2), Some(Token::Period)) {
+        let second = match meaningful.get(from + 3)? {
+            Token::Word(word) => word,
+            _ => return None,
+        };
+        Some((Some(first.value.clone()), second.value.clone()))
+    } else {
+        Some((None, first.value.clone()))
+    }
+}
+
+fn is_keyword(token: &Token, keyword: &str) -> bool {
+    matches!(token, Token::Word(word) if word.keyword != Keyword::NoKeyword && word.value.eq_ignore_ascii_case(keyword))
+}
+
+/// The significant (non-whitespace, non-EOF) tokens of `sql`, in order.
+fn meaningful_tokens(sql: &str) -> Vec<Token> {
+    meaningful_tokens_for(sql, &MySqlDialect {})
+}
+
+/// The significant tokens of `sql`, tokenized with `dialect`.
+fn meaningful_tokens_for(sql: &str, dialect: &dyn Dialect) -> Vec<Token> {
+    let mut tokenizer = Tokenizer::new(dialect, sql);
+    match tokenizer.tokenize() {
+        Ok(tokens) => tokens
+            .into_iter()
+            .filter(|token| !matches!(token, Token::Whitespace(_) | Token::EOF))
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The routine kind of a `Word` token, when it is the `FUNCTION`/`PROCEDURE` keyword.
+fn routine_kind_of(word: &sqlparser::tokenizer::Word) -> Option<RoutineKind> {
+    match word.keyword {
+        Keyword::PROCEDURE => Some(RoutineKind::Procedure),
+        Keyword::FUNCTION => Some(RoutineKind::Function),
+        _ => None,
+    }
+}
+
+/// Parse a routine's kind and name from its `CREATE ... FUNCTION|PROCEDURE name(...)` statement.
+/// On schema engines (PostgreSQL) the name is returned schema-qualified (`public.get_user`), after
+/// skipping the qualifier.
+pub fn routine_identity_for(sql: &str, dialect: DriverDialect) -> Option<(RoutineKind, String)> {
+    let tokens = meaningful_tokens_for(sql, sqlparser_dialect(dialect).as_ref());
+    let position = tokens
+        .iter()
+        .position(|token| matches!(token, Token::Word(word) if routine_kind_of(word).is_some()))?;
+    let kind = match &tokens[position] {
+        Token::Word(word) => routine_kind_of(word)?,
+        _ => return None,
+    };
+    let mut parts: Vec<String> = Vec::new();
+    let mut index = position + 1;
+    while let Some(Token::Word(word)) = tokens.get(index) {
+        parts.push(word.value.clone());
+        if matches!(tokens.get(index + 1), Some(Token::Period)) {
+            index += 2;
+        } else {
+            break;
+        }
+    }
+    let name = parts.pop()?;
+    if is_schema_qualified(dialect)
+        && let Some(schema) = parts.pop()
+    {
+        return Some((kind, format!("{schema}.{name}")));
+    }
+    Some((kind, name))
+}
+
+/// Parse a routine's parameter names from its `CREATE ... name(...)` statement, in order. The
+/// parameter list is the first parenthesized group after the routine name; a leading mode keyword
+/// (`IN`/`OUT`/`INOUT`) is skipped, so `IN a int` and `a int` both yield `a`.
+pub fn routine_parameters_for(sql: &str, dialect: DriverDialect) -> Vec<String> {
+    let tokens = meaningful_tokens_for(sql, sqlparser_dialect(dialect).as_ref());
+    let Some(position) = tokens
+        .iter()
+        .position(|token| matches!(token, Token::Word(word) if routine_kind_of(word).is_some()))
+    else {
+        return Vec::new();
+    };
+    let Some(open) = tokens[position..]
+        .iter()
+        .position(|token| matches!(token, Token::LParen))
+        .map(|offset| position + offset)
+    else {
+        return Vec::new();
+    };
+
+    let mut parameters = Vec::new();
+    let mut current: Vec<&Token> = Vec::new();
+    let mut depth = 0usize;
+    for token in &tokens[open + 1..] {
+        match token {
+            Token::LParen => {
+                depth += 1;
+                current.push(token);
+            }
+            Token::RParen => {
+                if depth == 0 {
+                    parameters.extend(parameter_name(&current));
+                    break;
+                }
+                depth -= 1;
+                current.push(token);
+            }
+            Token::Comma if depth == 0 => {
+                parameters.extend(parameter_name(&current));
+                current.clear();
+            }
+            _ => current.push(token),
+        }
+    }
+    parameters
+}
+
+/// The name of one parameter group: the first word, skipping a leading `IN`/`OUT`/`INOUT`.
+fn parameter_name(tokens: &[&Token]) -> Option<String> {
+    let mut words = tokens.iter().filter_map(|token| match token {
+        Token::Word(word) => Some(word.value.clone()),
+        _ => None,
+    });
+    let first = words.next()?;
+    if ["IN", "OUT", "INOUT"]
+        .iter()
+        .any(|mode| first.eq_ignore_ascii_case(mode))
+    {
+        words.next()
+    } else {
+        Some(first)
+    }
+}
+
+/// The view name of a `CREATE ... VIEW name AS ...` statement. On schema engines (PostgreSQL) the
+/// name is returned schema-qualified (`public.v`).
+pub fn view_identity_for(sql: &str, dialect: DriverDialect) -> Option<String> {
+    let tokens = meaningful_tokens_for(sql, sqlparser_dialect(dialect).as_ref());
+    let position = tokens
+        .iter()
+        .position(|token| matches!(token, Token::Word(word) if word.keyword == Keyword::VIEW))?;
+    let mut parts: Vec<String> = Vec::new();
+    let mut index = position + 1;
+    while let Some(Token::Word(word)) = tokens.get(index) {
+        parts.push(word.value.clone());
+        if is_schema_qualified(dialect) && matches!(tokens.get(index + 1), Some(Token::Period)) {
+            index += 2;
+        } else {
+            break;
+        }
+    }
+    let name = parts.pop()?;
+    if is_schema_qualified(dialect)
+        && let Some(schema) = parts.pop()
+    {
+        return Some(format!("{schema}.{name}"));
+    }
+    Some(name)
+}
+
+/// The `SELECT` of a `CREATE ... VIEW name AS <select>` statement, tokenized with `dialect`.
+pub fn view_select_for(sql: &str, dialect: DriverDialect) -> Option<String> {
+    let boxed = sqlparser_dialect(dialect);
+    let mut tokenizer = Tokenizer::new(boxed.as_ref(), sql);
+    let tokens = tokenizer.tokenize_with_location().ok()?;
+    let starts = line_starts(sql);
+    let mut seen_view = false;
+    for TokenWithSpan { token, span } in &tokens {
+        match token {
+            Token::Word(word) if !seen_view && word.keyword == Keyword::VIEW => seen_view = true,
+            Token::Word(word) if seen_view && word.keyword == Keyword::AS => {
+                let offset = location_to_offset(sql, &starts, span.end);
+                let select = sql[offset..].trim().trim_end_matches(';').trim();
+                return (!select.is_empty()).then(|| select.to_string());
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// One table referenced by a statement (its `FROM`/`JOIN`/`INTO`/`UPDATE` target), with the
+/// database qualifier and alias the user wrote. Used to offer a referenced table's columns and to
+/// resolve `alias.` completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqlTableRef {
+    /// The database/schema qualifier written before the table, if any.
+    pub database: Option<String>,
+    pub name: String,
+    pub alias: Option<String>,
+}
+
+/// Whether the caret is where a table name is expected (after `FROM`/`JOIN`/`INTO`/`UPDATE`) or
+/// where a column/expression is expected.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SqlCompletionKind {
+    Table,
+    Column,
+}
+
+/// What the query editor should offer at the caret: the identifier fragment completion replaces,
+/// the dotted qualifier before it, whether a table name is expected, and the statement's
+/// referenced tables.
+#[derive(Clone, Debug)]
+pub struct SqlCompletionContext {
+    /// The lowercased fragment from the identifier start to the caret.
+    pub prefix: String,
+    /// The byte offset where `prefix` begins (the identifier start). Completion must replace
+    /// `prefix_start..caret`, so the editor's completion accept range is anchored here.
+    pub prefix_start: usize,
+    /// The dotted qualifier parts before the fragment (`["db", "table"]`, `["alias"]`, ...).
+    pub qualifier: Vec<String>,
+    pub kind: SqlCompletionKind,
+    pub tables: Vec<SqlTableRef>,
+    /// Whether the caret is inside a string literal or comment, where completion is suppressed.
+    pub suppress: bool,
+}
+
+/// Analyze `sql` at `caret` (a byte offset) for context-aware completion. The whole statement
+/// containing the caret is scanned for table references (so a `SELECT |FROM t` already offers
+/// `t`'s columns), while the fragment and qualifier come from the text just before the caret.
+pub fn completion_context(sql: &str, caret: usize, dialect: DriverDialect) -> SqlCompletionContext {
+    let end = caret.min(sql.len());
+    let mut start = end;
+    while start > 0 {
+        let previous = previous_boundary(sql, start);
+        if is_identifier_char(sql[previous..start].chars().next().unwrap_or(' ')) {
+            start = previous;
+        } else {
+            break;
+        }
+    }
+    let prefix = sql[start..end].to_lowercase();
+    let qualifier = qualifier_parts(sql, start);
+    let statement = current_statement(sql, end, dialect);
+    let tables = referenced_tables(&statement);
+    let kind = if qualifier.is_empty() && expects_table_name(sql, start) {
+        SqlCompletionKind::Table
+    } else {
+        SqlCompletionKind::Column
+    };
+    SqlCompletionContext {
+        prefix,
+        prefix_start: start,
+        qualifier,
+        kind,
+        tables,
+        suppress: in_string_or_comment(sql, end),
+    }
+}
+
+/// The built-in function names offered by completion for `dialect`.
+pub fn functions_for(dialect: DriverDialect) -> &'static [&'static str] {
+    dialect.builtin_functions()
+}
+
+fn is_identifier_char(character: char) -> bool {
+    character.is_alphanumeric() || character == '_' || character == '$'
+}
+
+/// The byte offset of the character before `index` (which must be a char boundary).
+fn previous_boundary(text: &str, index: usize) -> usize {
+    let mut previous = index.saturating_sub(1);
+    while previous > 0 && !text.is_char_boundary(previous) {
+        previous -= 1;
+    }
+    previous
+}
+
+/// The dotted qualifier immediately before byte offset `start`, handling `` ` ``/`"`/`[]` quoting.
+fn qualifier_parts(sql: &str, start: usize) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut index = start;
+    while index > 0 {
+        let dot = previous_boundary(sql, index);
+        if &sql[dot..index] != "." {
+            break;
+        }
+        let (name_start, name) = identifier_before(sql, dot);
+        if name.is_empty() {
+            break;
+        }
+        parts.push(name);
+        index = name_start;
+    }
+    parts.reverse();
+    parts
+}
+
+/// Read the identifier ending at `end`, unquoting `` ` ``/`"`/`[...]` when present.
+fn identifier_before(sql: &str, end: usize) -> (usize, String) {
+    if end == 0 {
+        return (0, String::new());
+    }
+    let last = previous_boundary(sql, end);
+    let last_char = sql[last..end].chars().next().unwrap_or(' ');
+    match last_char {
+        '`' | '"' => {
+            let mut index = last;
+            while index > 0 {
+                let previous = previous_boundary(sql, index);
+                if sql[previous..index] == sql[last..end] {
+                    return (previous, sql[previous + 1..last].to_string());
+                }
+                index = previous;
+            }
+            (0, String::new())
+        }
+        ']' => {
+            let mut index = last;
+            while index > 0 {
+                let previous = previous_boundary(sql, index);
+                if &sql[previous..index] == "[" {
+                    return (previous, sql[previous + 1..last].to_string());
+                }
+                index = previous;
+            }
+            (0, String::new())
+        }
+        character if is_identifier_char(character) => {
+            let mut index = last;
+            while index > 0 {
+                let previous = previous_boundary(sql, index);
+                if is_identifier_char(sql[previous..index].chars().next().unwrap_or(' ')) {
+                    index = previous;
+                } else {
+                    break;
+                }
+            }
+            (index, sql[index..end].to_string())
+        }
+        _ => (end, String::new()),
+    }
+}
+
+/// Whether the last word before `before` is a clause that expects a table name next.
+fn expects_table_name(sql: &str, before: usize) -> bool {
+    let mut index = before;
+    while index > 0 {
+        let previous = previous_boundary(sql, index);
+        if sql[previous..index]
+            .chars()
+            .next()
+            .unwrap_or(' ')
+            .is_whitespace()
+        {
+            index = previous;
+        } else {
+            break;
+        }
+    }
+    let (_, word) = identifier_before(sql, index);
+    matches!(
+        word.to_ascii_uppercase().as_str(),
+        "FROM" | "JOIN" | "INTO" | "UPDATE" | "TABLE"
+    )
+}
+
+/// Every table referenced by `statement` (across `FROM`/`JOIN`/`INTO`/`UPDATE`), with aliases.
+pub fn referenced_tables(statement: &str) -> Vec<SqlTableRef> {
+    let tokens = meaningful_tokens(statement);
+    let mut tables: Vec<SqlTableRef> = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let trigger = matches!(
+            &tokens[index],
+            Token::Word(word)
+                if word.keyword != Keyword::NoKeyword
+                    && matches!(
+                        word.value.to_ascii_uppercase().as_str(),
+                        "FROM" | "JOIN" | "INTO" | "UPDATE"
+                    )
+        );
+        if trigger && let Some((table, next)) = table_reference_at(&tokens, index + 1) {
+            if !tables.contains(&table) {
+                tables.push(table);
+            }
+            index = next;
+            continue;
+        }
+        index += 1;
+    }
+    tables
+}
+
+/// Read one table reference starting at `start` (which must be a `Word`, not a subquery), plus its
+/// optional `AS alias`/bare alias. Returns the reference and the index after it.
+fn table_reference_at(tokens: &[Token], start: usize) -> Option<(SqlTableRef, usize)> {
+    if matches!(tokens.get(start), Some(Token::LParen)) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut index = start;
+    loop {
+        match tokens.get(index) {
+            Some(Token::Word(word)) => {
+                parts.push(word.value.clone());
+                index += 1;
+            }
+            _ => return None,
+        }
+        if matches!(tokens.get(index), Some(Token::Period)) {
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    let name = parts.pop()?;
+    let database = parts.pop();
+    let mut alias = None;
+    let mut next = index;
+    if let Some(Token::Word(word)) = tokens.get(index) {
+        if word.keyword == Keyword::AS {
+            if let Some(Token::Word(alias_word)) = tokens.get(index + 1) {
+                alias = Some(alias_word.value.clone());
+                next = index + 2;
+            }
+        } else if word.keyword == Keyword::NoKeyword {
+            alias = Some(word.value.clone());
+            next = index + 1;
+        }
+    }
+    Some((
+        SqlTableRef {
+            database,
+            name,
+            alias,
+        },
+        next,
+    ))
+}
+
+/// If a dollar-quote opener (`$$`, `$tag$`) starts at `index`, return the byte offset just past the
+/// matching closing tag (or the end of the input when unterminated). `$1`/`$2` placeholders are not
+/// openers because a tag cannot start with a digit.
+fn dollar_quote_end(bytes: &[u8], index: usize) -> Option<usize> {
+    if bytes.get(index) != Some(&b'$') {
+        return None;
+    }
+    let mut j = index + 1;
+    if bytes.get(j) == Some(&b'$') {
+        j += 1;
+    } else {
+        let tag_start = j;
+        while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+            j += 1;
+        }
+        if j == tag_start || bytes[tag_start].is_ascii_digit() || bytes.get(j) != Some(&b'$') {
+            return None;
+        }
+        j += 1;
+    }
+    let opener = &bytes[index..j];
+    let mut k = j;
+    while k + opener.len() <= bytes.len() {
+        if &bytes[k..k + opener.len()] == opener {
+            return Some(k + opener.len());
+        }
+        k += 1;
+    }
+    Some(bytes.len())
+}
+
+/// If an Oracle alternative quote (`q'!x!'`, `q'[x]'`) starts at `index`, return the byte offset
+/// just past the closing `'` (or the end of the input when unterminated).
+fn q_quote_end(bytes: &[u8], index: usize) -> Option<usize> {
+    // `bytes[index]` is `q`/`Q`, `bytes[index + 1]` is `'`.
+    let delimiter = *bytes.get(index + 2)?;
+    let closer = match delimiter {
+        b'[' => b']',
+        b'{' => b'}',
+        b'(' => b')',
+        b'<' => b'>',
+        other => other,
+    };
+    let mut i = index + 3;
+    while i + 1 < bytes.len() {
+        if bytes[i] == closer && bytes[i + 1] == b'\'' {
+            return Some(i + 2);
+        }
+        i += 1;
+    }
+    Some(bytes.len())
+}
+
+fn is_sql_word_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// The `;`-delimited statement containing `caret`, quotation- and comment-aware. Falls back to the
+/// whole text when no boundary is found.
+///
+/// The `BEGIN … END;` nesting depth is tracked **only for Oracle**, where a `;` inside a PL/SQL
+/// block is not a statement boundary. In MySQL/PostgreSQL/SQL Server a bare `BEGIN` starts a
+/// transaction and `IF(...)`/`LOOP` are ordinary functions/statements, so counting them would
+/// wrongly merge every following statement into one.
+pub fn current_statement(sql: &str, caret: usize, dialect: DriverDialect) -> String {
+    let oracle_plsql = dialect == DriverDialect::Oracle;
+    let bytes = sql.as_bytes();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    let mut state = ScanState::Normal;
+    let mut depth: i32 = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match state {
+            ScanState::Normal => match byte {
+                b'\'' => state = ScanState::Single,
+                b'"' => state = ScanState::Double,
+                b'`' => state = ScanState::Backtick,
+                b'#' => state = ScanState::LineComment,
+                b'-' if bytes.get(index + 1) == Some(&b'-') => {
+                    state = ScanState::LineComment;
+                    index += 1;
+                }
+                b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                    state = ScanState::BlockComment;
+                    index += 1;
+                }
+                b'q' | b'Q' if bytes.get(index + 1) == Some(&b'\'') => {
+                    if let Some(end) = q_quote_end(bytes, index) {
+                        index = end.saturating_sub(1);
+                    }
+                }
+                b'$' => {
+                    if let Some(end) = dollar_quote_end(bytes, index) {
+                        // Skip the whole dollar-quoted body; its semicolons are not boundaries.
+                        index = end.saturating_sub(1);
+                    }
+                }
+                b';' => {
+                    if depth <= 0 {
+                        if index >= caret {
+                            return sql[start..index].to_string();
+                        }
+                        start = index + 1;
+                    }
+                }
+                byte if oracle_plsql
+                    && (byte.is_ascii_alphabetic() || byte == b'_')
+                    && (index == 0 || !is_sql_word_char(bytes[index - 1])) =>
+                {
+                    // A standalone keyword adjusts the Oracle PL/SQL nesting depth; only a
+                    // top-level `;` ends the statement.
+                    let mut end = index;
+                    while end < bytes.len() && is_sql_word_char(bytes[end]) {
+                        end += 1;
+                    }
+                    match sql[index..end].to_ascii_uppercase().as_str() {
+                        "BEGIN" | "CASE" | "LOOP" | "IF" => depth += 1,
+                        "END" => depth = (depth - 1).max(0),
+                        _ => {}
+                    }
+                    index = end.saturating_sub(1);
+                }
+                _ => {}
+            },
+            ScanState::Single => {
+                if byte == b'\\' {
+                    index += 1;
+                } else if byte == b'\'' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::Double => {
+                if byte == b'\\' {
+                    index += 1;
+                } else if byte == b'"' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::Backtick => {
+                if byte == b'`' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::LineComment => {
+                if byte == b'\n' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::BlockComment => {
+                if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                    state = ScanState::Normal;
+                    index += 1;
+                }
+            }
+        }
+        index += 1;
+    }
+    sql[start..].to_string()
+}
+
+#[derive(Clone, Copy)]
+enum ScanState {
+    Normal,
+    Single,
+    Double,
+    Backtick,
+    LineComment,
+    BlockComment,
+}
+
+/// Whether byte offset `caret` sits inside a string literal or comment — a context where the
+/// editor must not offer completion.
+fn in_string_or_comment(sql: &str, caret: usize) -> bool {
+    let bytes = sql.as_bytes();
+    let end = caret.min(bytes.len());
+    let mut index = 0usize;
+    let mut state = ScanState::Normal;
+    while index < end {
+        let byte = bytes[index];
+        match state {
+            ScanState::Normal => match byte {
+                b'\'' => state = ScanState::Single,
+                b'"' => state = ScanState::Double,
+                b'`' => state = ScanState::Backtick,
+                b'#' => state = ScanState::LineComment,
+                b'-' if bytes.get(index + 1) == Some(&b'-') => {
+                    state = ScanState::LineComment;
+                    index += 1;
+                }
+                b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                    state = ScanState::BlockComment;
+                    index += 1;
+                }
+                b'q' | b'Q' if bytes.get(index + 1) == Some(&b'\'') => {
+                    if let Some(region_end) = q_quote_end(bytes, index) {
+                        // The caret inside an Oracle alternative quote is not a completion context.
+                        if region_end > end {
+                            return true;
+                        }
+                        index = region_end.saturating_sub(1);
+                    }
+                }
+                b'$' => {
+                    if let Some(region_end) = dollar_quote_end(bytes, index) {
+                        // The caret inside a dollar-quoted body is not a completion context.
+                        if region_end > end {
+                            return true;
+                        }
+                        index = region_end.saturating_sub(1);
+                    }
+                }
+                _ => {}
+            },
+            ScanState::Single => {
+                if byte == b'\\' {
+                    index += 1;
+                } else if byte == b'\'' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::Double => {
+                if byte == b'\\' {
+                    index += 1;
+                } else if byte == b'"' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::Backtick => {
+                if byte == b'`' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::LineComment => {
+                if byte == b'\n' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::BlockComment => {
+                if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                    state = ScanState::Normal;
+                    index += 1;
+                }
+            }
+        }
+        index += 1;
+    }
+    matches!(
+        state,
+        ScanState::Single | ScanState::Double | ScanState::LineComment | ScanState::BlockComment
+    )
+}
+
+fn classify(token: &Token) -> Option<SqlToken> {
+    match token {
+        Token::Word(word) => Some(if word.quote_style.is_some() {
+            SqlToken::Identifier
+        } else if word.keyword != Keyword::NoKeyword {
+            SqlToken::Keyword
+        } else {
+            SqlToken::Identifier
+        }),
+        Token::Number(_, _) => Some(SqlToken::Number),
+        Token::SingleQuotedString(_)
+        | Token::DoubleQuotedString(_)
+        | Token::TripleSingleQuotedString(_)
+        | Token::TripleDoubleQuotedString(_)
+        | Token::DollarQuotedString(_)
+        | Token::SingleQuotedByteStringLiteral(_)
+        | Token::DoubleQuotedByteStringLiteral(_)
+        | Token::TripleSingleQuotedByteStringLiteral(_)
+        | Token::TripleDoubleQuotedByteStringLiteral(_)
+        | Token::SingleQuotedRawStringLiteral(_)
+        | Token::DoubleQuotedRawStringLiteral(_)
+        | Token::TripleSingleQuotedRawStringLiteral(_)
+        | Token::TripleDoubleQuotedRawStringLiteral(_)
+        | Token::NationalStringLiteral(_)
+        | Token::QuoteDelimitedStringLiteral(_)
+        | Token::NationalQuoteDelimitedStringLiteral(_)
+        | Token::EscapedStringLiteral(_)
+        | Token::UnicodeStringLiteral(_)
+        | Token::HexStringLiteral(_) => Some(SqlToken::String),
+        Token::Whitespace(
+            Whitespace::SingleLineComment { .. } | Whitespace::MultiLineComment(_),
+        ) => Some(SqlToken::Comment),
+        _ => None,
+    }
+}
+
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(index + 1);
+        }
+    }
+    starts
+}
+
+/// Convert a `sqlparser` `Location` (1-based line/column, counted in characters, end-exclusive)
+/// into a byte offset in `text`.
+fn location_to_offset(text: &str, starts: &[usize], location: Location) -> usize {
+    let line = location.line as usize;
+    if line == 0 || line > starts.len() {
+        return text.len();
+    }
+    let start = starts[line - 1];
+    let line_end = starts.get(line).copied().unwrap_or(text.len());
+    let line_text = &text[start..line_end];
+
+    let mut offset = start;
+    for (column, character) in (1u64..).zip(line_text.chars()) {
+        if column >= location.column {
+            break;
+        }
+        offset += character.len_utf8();
+    }
+    offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlights_keywords_strings_and_comments() {
+        let sql = "SELECT 'a' -- hi\nFROM t WHERE id = 1";
+        let spans = highlight(sql);
+        let kinds: Vec<SqlToken> = spans.iter().map(|span| span.token).collect();
+        assert!(kinds.contains(&SqlToken::Keyword));
+        assert!(kinds.contains(&SqlToken::String));
+        assert!(kinds.contains(&SqlToken::Comment));
+        assert!(kinds.contains(&SqlToken::Number));
+        for span in &spans {
+            assert!(span.start < span.end);
+            assert!(span.end <= sql.len());
+            assert!(sql.is_char_boundary(span.start));
+            assert!(sql.is_char_boundary(span.end));
+        }
+    }
+
+    #[test]
+    fn formatting_uppercases_keywords() {
+        let formatted = format("select id from users where a = 1");
+        assert!(formatted.contains("SELECT"));
+        assert!(formatted.contains("FROM"));
+    }
+
+    #[test]
+    fn builtin_functions_follow_the_dialect() {
+        assert!(!functions_for(DriverDialect::Mysql).is_empty());
+        assert!(functions_for(DriverDialect::SqlServer).contains(&"GETDATE"));
+        assert!(functions_for(DriverDialect::Postgres).contains(&"NOW"));
+        assert!(functions_for(DriverDialect::Oracle).contains(&"SYSDATE"));
+        assert!(functions_for(DriverDialect::Sqlite).contains(&"STRFTIME"));
+        assert!(functions_for(DriverDialect::Generic).is_empty());
+    }
+
+    #[test]
+    fn keyword_list_is_populated() {
+        assert!(keywords().contains(&"SELECT"));
+    }
+
+    #[test]
+    fn parses_routine_identity_and_parameters() {
+        let procedure = "CREATE DEFINER=`root`@`localhost` PROCEDURE `123`(IN a int, b varchar(10))\nBEGIN\nEND";
+        assert_eq!(
+            routine_identity_for(procedure, DriverDialect::Mysql),
+            Some((RoutineKind::Procedure, "123".to_string()))
+        );
+        assert_eq!(
+            routine_parameters_for(procedure, DriverDialect::Mysql),
+            vec!["a", "b"]
+        );
+
+        let function = "CREATE FUNCTION new_function()\nRETURNS int\nBEGIN\nRETURN 0;\nEND";
+        assert_eq!(
+            routine_identity_for(function, DriverDialect::Mysql),
+            Some((RoutineKind::Function, "new_function".to_string()))
+        );
+        assert!(routine_parameters_for(function, DriverDialect::Mysql).is_empty());
+
+        assert_eq!(routine_identity_for("SELECT 1", DriverDialect::Mysql), None);
+    }
+
+    #[test]
+    fn parses_view_identity_and_select() {
+        let definition = "CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER \
+                          VIEW `view_wms_count_inventory` AS SELECT `a` AS `id` FROM `t`";
+        assert_eq!(
+            view_identity_for(definition, DriverDialect::Mysql),
+            Some("view_wms_count_inventory".to_string())
+        );
+        assert_eq!(
+            view_select_for(definition, DriverDialect::Mysql),
+            Some("SELECT `a` AS `id` FROM `t`".to_string())
+        );
+        assert_eq!(view_identity_for("SELECT 1", DriverDialect::Mysql), None);
+        assert_eq!(view_select_for("SELECT 1", DriverDialect::Mysql), None);
+    }
+
+    #[test]
+    fn infers_editable_single_table_queries() {
+        assert_eq!(
+            infer_single_table_for("SELECT * FROM users", DriverDialect::Mysql),
+            Some((None, "users".to_string()))
+        );
+        assert_eq!(
+            infer_single_table_for(
+                "select id from `app`.`users` where id = 1",
+                DriverDialect::Mysql
+            ),
+            Some((Some("app".to_string()), "users".to_string()))
+        );
+        // Commas after the table list belong to `LIMIT`, `IN (...)` or `ORDER BY`, not to a
+        // second table, so these stay editable.
+        assert_eq!(
+            infer_single_table_for(
+                "SELECT * FROM `thorn_in_interface` WHERE (`ID` = '13') LIMIT 0,1000",
+                DriverDialect::Mysql
+            ),
+            Some((None, "thorn_in_interface".to_string()))
+        );
+        assert_eq!(
+            infer_single_table_for(
+                "SELECT a, b FROM t WHERE id IN (1, 2) ORDER BY a, b",
+                DriverDialect::Mysql
+            ),
+            Some((None, "t".to_string()))
+        );
+        assert_eq!(
+            infer_single_table_for(
+                "SELECT a FROM t1 JOIN t2 ON t1.id = t2.id",
+                DriverDialect::Mysql
+            ),
+            None
+        );
+        assert_eq!(
+            infer_single_table_for("SELECT a FROM t1, t2", DriverDialect::Mysql),
+            None
+        );
+        assert_eq!(
+            infer_single_table_for("SELECT 1", DriverDialect::Mysql),
+            None
+        );
+        assert_eq!(
+            infer_single_table_for("UPDATE users SET a = 1", DriverDialect::Mysql),
+            None
+        );
+    }
+
+    #[test]
+    fn lists_builtin_functions() {
+        let functions = functions_for(DriverDialect::Mysql);
+        assert!(functions.contains(&"COUNT"));
+        assert!(functions.contains(&"JSON_EXTRACT"));
+    }
+
+    #[test]
+    fn extracts_referenced_tables_and_aliases() {
+        let tables =
+            referenced_tables("SELECT a.id FROM `app`.`users` AS a JOIN orders o ON o.uid = a.id");
+        assert_eq!(
+            tables,
+            vec![
+                SqlTableRef {
+                    database: Some("app".to_string()),
+                    name: "users".to_string(),
+                    alias: Some("a".to_string()),
+                },
+                SqlTableRef {
+                    database: None,
+                    name: "orders".to_string(),
+                    alias: Some("o".to_string()),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn analyzes_completion_context() {
+        // The table after the caret is still offered (mirrors `SELECT |FROM t`).
+        let sql = "SELECT \nFROM ams_item";
+        let context = completion_context(sql, "SELECT \n".len(), DriverDialect::Mysql);
+        assert_eq!(context.prefix, "");
+        assert_eq!(context.kind, SqlCompletionKind::Column);
+        assert_eq!(context.tables.len(), 1);
+        assert_eq!(context.tables[0].name, "ams_item");
+
+        // A partial identifier after FROM expects a table name.
+        let sql = "SELECT * FROM ams";
+        let context = completion_context(sql, sql.len(), DriverDialect::Mysql);
+        assert_eq!(context.prefix, "ams");
+        assert_eq!(context.prefix_start, "SELECT * FROM ".len());
+        assert_eq!(context.kind, SqlCompletionKind::Table);
+
+        // `alias.` and `db.table.` qualifiers are split out.
+        let sql = "SELECT a. FROM t a";
+        let context = completion_context(sql, "SELECT a.".len(), DriverDialect::Mysql);
+        assert_eq!(context.prefix, "");
+        assert_eq!(context.qualifier, vec!["a".to_string()]);
+
+        let sql = "SELECT app.us.";
+        let context = completion_context(sql, sql.len(), DriverDialect::Mysql);
+        assert_eq!(context.qualifier, vec!["app".to_string(), "us".to_string()]);
+
+        // Completion is suppressed inside strings and comments.
+        assert!(
+            completion_context("SELECT 'abc", "SELECT 'abc".len(), DriverDialect::Mysql).suppress
+        );
+        assert!(
+            completion_context("SELECT 1 -- x", "SELECT 1 -- x".len(), DriverDialect::Mysql)
+                .suppress
+        );
+        assert!(!completion_context("SELECT a.", "SELECT a.".len(), DriverDialect::Mysql).suppress);
+    }
+
+    #[test]
+    fn scopes_statements_around_the_caret() {
+        assert_eq!(
+            current_statement("SELECT 1; SELECT 2", 5, DriverDialect::Mysql),
+            "SELECT 1"
+        );
+        assert_eq!(
+            current_statement("SELECT 1; SELECT 2", 12, DriverDialect::Mysql),
+            " SELECT 2"
+        );
+        assert_eq!(
+            current_statement("SELECT ';' FROM t", 5, DriverDialect::Mysql),
+            "SELECT ';' FROM t"
+        );
+    }
+
+    #[test]
+    fn plsql_depth_is_oracle_only() {
+        // MySQL/PostgreSQL: a bare `BEGIN` starts a transaction, so the following statements are
+        // still separate.
+        let mysql = "BEGIN; INSERT INTO t VALUES (1); SELECT * FROM t";
+        assert_eq!(
+            current_statement(mysql, mysql.len(), DriverDialect::Mysql),
+            " SELECT * FROM t"
+        );
+        // MySQL: `IF(...)` is a function, not a block opener.
+        let if_fn = "SELECT IF(a, 1, 2) FROM t; SELECT * FROM u";
+        assert_eq!(
+            current_statement(if_fn, if_fn.len(), DriverDialect::Mysql),
+            " SELECT * FROM u"
+        );
+        // SQL Server: `BEGIN TRANSACTION` is a statement.
+        let mssql = "BEGIN TRANSACTION; UPDATE t SET a = 1; SELECT * FROM t";
+        assert_eq!(
+            current_statement(mssql, mssql.len(), DriverDialect::SqlServer),
+            " SELECT * FROM t"
+        );
+        // Oracle still keeps a PL/SQL block whole.
+        assert_eq!(
+            current_statement(
+                "BEGIN NULL; END; SELECT 1 FROM dual",
+                5,
+                DriverDialect::Oracle
+            ),
+            "BEGIN NULL; END"
+        );
+    }
+
+    #[test]
+    fn oracle_scanner_handles_q_quotes_and_plsql_blocks() {
+        // A `;` inside an Oracle alternative quote is not a statement boundary.
+        assert_eq!(
+            current_statement(
+                "SELECT q'[a;b]' FROM dual; SELECT 2 FROM dual",
+                10,
+                DriverDialect::Oracle
+            ),
+            "SELECT q'[a;b]' FROM dual"
+        );
+        assert!(
+            completion_context("SELECT q'[a;b]' FROM dual", 12, DriverDialect::Oracle).suppress
+        );
+        // A PL/SQL block's inner `;` does not split the statement.
+        let block = "CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END;";
+        let caret = block.find("NULL").unwrap();
+        assert_eq!(
+            current_statement(block, caret, DriverDialect::Oracle),
+            block.trim_end_matches(';')
+        );
+    }
+
+    #[test]
+    fn oracle_names_are_schema_qualified() {
+        assert_eq!(
+            view_identity_for(
+                "CREATE OR REPLACE VIEW \"APP\".\"V\" AS SELECT 1 FROM dual",
+                DriverDialect::Oracle
+            ),
+            Some("APP.V".to_string())
+        );
+        assert_eq!(
+            routine_identity_for(
+                "CREATE OR REPLACE FUNCTION \"APP\".\"F\"(p1 NUMBER) RETURN NUMBER AS BEGIN RETURN 0; END;",
+                DriverDialect::Oracle
+            ),
+            Some((RoutineKind::Function, "APP.F".to_string()))
+        );
+        assert!(is_schema_qualified(DriverDialect::Oracle));
+        assert!(is_schema_qualified(DriverDialect::Postgres));
+        assert!(!is_schema_qualified(DriverDialect::Mysql));
+    }
+}

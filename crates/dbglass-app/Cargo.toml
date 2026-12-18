@@ -1,0 +1,77 @@
+[package]
+name = "dbglass-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "DbGlass"
+path = "src/main.rs"
+
+[dependencies]
+dbglass-core.workspace = true
+dbglass-backup.workspace = true
+dbglass-export.workspace = true
+dbglass-import.workspace = true
+dbglass-mysql.workspace = true
+dbglass-sqlite.workspace = true
+dbglass-sqlserver.workspace = true
+dbglass-postgresql.workspace = true
+dbglass-oracle.workspace = true
+dbglass-clickhouse.workspace = true
+dbglass-redis.workspace = true
+dbglass-mongodb.workspace = true
+dbglass-odbc = { workspace = true, optional = true }
+dbglass-config.workspace = true
+gpui.workspace = true
+gpui-kit.workspace = true
+lsp-types.workspace = true
+ropey.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+rust-i18n.workspace = true
+sqlparser.workspace = true
+sqlformat.workspace = true
+chrono.workspace = true
+jiff.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+dtparse.workspace = true
+encoding_rs.workspace = true
+base64.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+rfd.workspace = true
+directories.workspace = true
+sys-locale.workspace = true
+self_update.workspace = true
+
+[features]
+# The generic ODBC driver is on by default: it loads the ODBC driver manager at runtime, so it
+# adds no link-time or hard runtime dependency and a machine without ODBC still runs normally.
+default = ["driver-odbc"]
+driver-odbc = ["dep:dbglass-odbc"]
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Dock icon: the release ships a bare executable, so AppKit has no bundle icon to read.
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle.workspace = true
+windows.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# UI tests render the SQL editor in a real (headless) gpui-kit window.
+gpui-kit = { workspace = true, features = ["test-support"] }

@@ -1,0 +1,25 @@
+[package]
+name = "dbglass-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Headless backup and restore for DbGlass's .dbbak containers"
+
+[[bin]]
+name = "dbg"
+path = "src/main.rs"
+
+[dependencies]
+dbglass-core.workspace = true
+dbglass-backup.workspace = true
+dbglass-postgresql.workspace = true
+dbglass-mysql.workspace = true
+dbglass-sqlite.workspace = true
+dbglass-sqlserver.workspace = true
+dbglass-oracle.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+tokio.workspace = true

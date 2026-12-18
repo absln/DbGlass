@@ -1,0 +1,215 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/dbglass-core",
+    "crates/dbglass-backup",
+    "crates/dbglass-export",
+    "crates/dbglass-import",
+    "crates/dbglass-mysql",
+    "crates/dbglass-sqlite",
+    "crates/dbglass-sqlserver",
+    "crates/dbglass-postgresql",
+    "crates/dbglass-oracle",
+    "crates/dbglass-clickhouse",
+    "crates/dbglass-redis",
+    "crates/dbglass-mongodb",
+    "crates/dbglass-tunnel",
+    "crates/dbglass-odbc",
+    "crates/dbglass-config",
+    "crates/dbglass-app",
+    "crates/dbglass-cli",
+]
+# Patched third-party crates (see `[patch.crates-io]`), not workspace members.
+exclude = ["vendor/sqlx-mysql", "vendor/libsqlite3-sys", "vendor/mongodb"]
+
+[workspace.package]
+version = "0.1.27"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/absln/dbglass"
+authors = ["absln"]
+
+[workspace.dependencies]
+dbglass-core = { path = "crates/dbglass-core" }
+dbglass-backup = { path = "crates/dbglass-backup" }
+dbglass-export = { path = "crates/dbglass-export" }
+dbglass-import = { path = "crates/dbglass-import" }
+dbglass-mysql = { path = "crates/dbglass-mysql" }
+dbglass-sqlite = { path = "crates/dbglass-sqlite" }
+dbglass-sqlserver = { path = "crates/dbglass-sqlserver" }
+dbglass-postgresql = { path = "crates/dbglass-postgresql" }
+dbglass-oracle = { path = "crates/dbglass-oracle" }
+dbglass-clickhouse = { path = "crates/dbglass-clickhouse" }
+dbglass-tunnel = { path = "crates/dbglass-tunnel" }
+dbglass-odbc = { path = "crates/dbglass-odbc" }
+dbglass-redis = { path = "crates/dbglass-redis" }
+dbglass-mongodb = { path = "crates/dbglass-mongodb" }
+dbglass-config = { path = "crates/dbglass-config" }
+
+async-trait = "0.1"
+chrono = "0.4"
+# gpui-kit 0.11's calendar and time field take jiff civil types; the app bridges its own chrono
+# values to them at the picker boundary.
+jiff = "1"
+serde = { version = "1", features = ["derive"] }
+# `preserve_order` keeps a JSON object's field order, which MongoDB command documents require
+# (the command name must be the first key). Indexmap is already in the lock file.
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "mysql", "tls-rustls-ring", "chrono"] }
+tiberius = { version = "0.13", default-features = false, features = ["tds80", "rustls", "chrono"] }
+# Oracle's official pure-Rust thin driver (no OCI / Instant Client). Locked to an exact version
+# because it is a pre-release whose API is still changing.
+oracledb = { version = "=26.0.0-beta.4", default-features = false }
+# Redis: the official redis-rs client. The driver enables only the async, cluster, sentinel and
+# rustls-TLS features it uses, so the tree stays small.
+redis = { version = "0.32", default-features = false }
+# MongoDB: the official Rust driver, rustls TLS and BSON 3. DNS/SRV resolution, compression and
+# the KMS integrations are left off so the tree stays small (TLS reuses rustls, already present).
+mongodb = { version = "3.10", default-features = false, features = [
+    "bson-3",
+    "rustls-tls",
+    "compat-3-3-0",
+] }
+libloading = "0.8"
+bb8 = { version = "0.9", default-features = false }
+tokio-util = { version = "0.7", features = ["compat"] }
+uuid = { version = "1", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# ClickHouse: the official Rust client, which speaks the HTTP interface over hyper 1. No OpenSSL
+# and no C toolchain (SQLCipher's build already needs a C compiler, but ClickHouse adds none);
+# lz4 is off because the driver reads results uncompressed.
+clickhouse = { version = "0.15", default-features = false, features = ["rustls-tls"] }
+# The ClickHouse driver supplies its own hyper client so the TLS page's CA, client certificate and
+# verification mode are honoured. hyper-rustls' `ring` backend shares the provider sqlx already
+# compiles, and rustls-pemfile reads the PEM files the form points at.
+hyper-util = { version = "0.1", default-features = false, features = [
+    "client-legacy",
+    "http1",
+    "tokio",
+] }
+hyper-rustls = { version = "0.27", default-features = false, features = [
+    "http1",
+    "tls12",
+    "ring",
+] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-pemfile = "2"
+webpki-roots = "1"
+rust-i18n = "4"
+directories = "6"
+sys-locale = "0.3"
+# UI engine. `gpui` aliases the engine the ~40 view files import as `use gpui::…`. The workspace
+# is unified on the official crates.io GPUI `0.3.0` (same core as MarkDocs and Fast Compare,
+# Rust 1.100.1): `gpui-kit` 1.0's `gpui-pre` feature is the default backend and selects
+# `gpui = "0.3.0"` (the feature keeps its old name for compatibility). `gpui-fast` remains an
+# optional alternative backend (`features = ["gpui-fast"]`), but the two must never be enabled
+# together: two GPUI cores carry incompatible element types. `component`/`assets` are default
+# features too, and `x11` keeps Linux X11 support (Wayland stays a dependency of the platform).
+gpui = "=0.3.0"
+gpui-kit = { version = "=1.0.0", default-features = false, features = [
+    "assets",
+    "component",
+    "gpui-pre",
+    "tree-sitter-sql",
+    "x11",
+] }
+# macOS-only: the Dock icon (`dbglass-app/src/dock_icon.rs`). Every version below is already in the
+# lock file through `gpui-fast-macos`, so this adds no new crates to the tree — which is why the
+# features are listed here rather than at the (single) use site.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "NSApplication",
+    "NSImage",
+    "NSResponder",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData"] }
+lsp-types = "0.97"
+ropey = "=2.0.0-beta.1"
+sqlparser = "0.62"
+sqlformat = "0.5"
+rust_xlsxwriter = { version = "0.99", default-features = false }
+calamine = { version = "0.36", default-features = false, features = ["dates"] }
+encoding_rs = "0.8"
+dtparse = "2"
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+# Connection import/export. DbGlass's own `.rgc` and DBX's plain export are JSON (serde_json);
+# Navicat's `.ncx` is XML with the password stored as AES-128-CBC (the same scheme DBX reads).
+# `aes`/`cbc`/`hex`/`quick-xml` were already in the lock file as transitive dependencies, so this
+# adds no new crates to the tree.
+quick-xml = "0.41"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc", "block-padding"] }
+# Navicat 11 `.ncx` passwords use Blowfish; Navicat 12+ use AES-128-CBC (above).
+blowfish = "0.10"
+hex = "0.4"
+# GitHub-Releases self-update: detection, download of the portable archive for the running target,
+# in-place replacement and relaunch. Uses ureq (blocking, rustls) instead of the default reqwest
+# client to keep the dependency tree small.
+self_update = { version = "1.3", default-features = false, features = [
+    "github",
+    "manifest",
+    "checksums",
+    "ureq",
+    "rustls",
+    "native-certs",
+    "archive-zip",
+    "compression-zip-deflate",
+    "archive-tar",
+    "compression-tar-gz",
+] }
+chacha20poly1305 = "0.11"
+base64 = "0.22"
+russh = { version = "0.63", default-features = false, features = ["ring", "rsa"] }
+sha1 = "0.10"
+zstd = "0.13"
+raw-window-handle = "0.6"
+embed-resource = "3"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# sqlx-mysql 0.9.0 with the fixes in `vendor/sqlx-mysql/DBGLASS_PATCHES.md`, so MySQL servers
+# older than 5.5 accept the login. Drop this once an upstream sqlx release carries them.
+[patch.crates-io]
+sqlx-mysql = { path = "vendor/sqlx-mysql" }
+# libsqlite3-sys 0.37.0 (the version sqlx-sqlite 0.9 accepts) builds SQLCipher only against
+# OpenSSL. This patched copy builds it with libtomcrypt, so SQLCipher support needs no Perl or
+# OpenSSL toolchain. See `vendor/libsqlite3-sys/DBGLASS_PATCHES.md`.
+libsqlite3-sys = { path = "vendor/libsqlite3-sys" }
+# mongodb 3.10.2 with MongoDB 4.2 support restored (3.9 dropped it) and the pre-4.4 SCRAM final
+# round. 3.10.2 is the newest 3.10 with its security patches. See
+# `vendor/mongodb/DBGLASS_PATCHES.md`.
+mongodb = { path = "vendor/mongodb" }
+
+[profile.dev]
+# Debug artifacts used to dwarf the sources: `target/debug` passed 40 GB, almost all of it DWARF
+# (the 1.7 GB `DbGlass.exe` carried 1.38 GB of `.debug_*` sections, 899 MB in `.debug_str` alone,
+# because full `debug = 2` info is duplicated by inlining). Line tables keep file:line in
+# backtraces and let a debugger step through workspace code, while types, variables and inlined
+# DIEs — the bulk of the size — are dropped. Do not raise this back to `2` without checking the
+# `target/` size, and delete `target/debug/incremental` whenever it gets large (it is a cache only,
+# Cargo recreates it): both are pure build cache, never shipped.
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+# The app has no user-visible panic recovery: GPUI's catch_unwind sites only restore a
+# thread-local before rethrowing, and the release build is stripped, so unwinding tables and
+# landing pads are pure size here. The panic hook still writes crash.log before aborting.
+panic = "abort"

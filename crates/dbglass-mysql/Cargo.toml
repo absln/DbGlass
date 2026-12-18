@@ -1,0 +1,20 @@
+[package]
+name = "dbglass-mysql"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+dbglass-core.workspace = true
+dbglass-tunnel.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+sqlx.workspace = true
+futures-util.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
