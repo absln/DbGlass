@@ -274,6 +274,14 @@ jobs:
             --version "$version" \
             --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
             --out dist/latest.json
+          # The Gitee mirror serves the same release with asset URLs under gitee.com, so users on a
+          # network where every GitHub host times out still get updates (the app tries Gitee first).
+          node tools/release/make-manifest.mjs \
+            --dir dist \
+            --tag "${GITHUB_REF_NAME}" \
+            --version "$version" \
+            --base-url "https://gitee.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
+            --out dist/latest-gitee.json
 
       # The release body only links to the single Chinese changelog: the app reads the notes from
       # that file in every UI language (see `crates/dbglass-app/src/app/changelog.rs`). It must
@@ -307,6 +315,23 @@ jobs:
           body_path: release-notes.md
           draft: false
           prerelease: false
+
+      # The Gitee manifest the app tries first is a plain file on the default branch
+      # (`https://gitee.com/absln/dbglass/raw/main/latest-gitee.json`), so it has to be committed
+      # back on every release. An unchanged file is skipped instead of failing the job.
+      - name: Publish latest-gitee.json to the default branch
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          cp dist/latest-gitee.json latest-gitee.json
+          git add latest-gitee.json
+          if git diff --cached --quiet; then
+            echo 'latest-gitee.json unchanged'
+          else
+            git commit -m "chore: update latest-gitee.json for ${GITHUB_REF_NAME}"
+            git push origin "HEAD:${{ github.event.repository.default_branch }}"
+          fi
 
   # Mirror the release (and the Git branches/tags) to CNB, which is the update source for users who
   # cannot reach GitHub reliably. A failure here leaves the CNB mirror behind but never unpublishes

@@ -100,6 +100,7 @@ fn theme_from_value(value: &str) -> ThemeSetting {
 fn update_source_options() -> Vec<ComboOption> {
     vec![
         ComboOption::new(UpdateSource::Github.value(), "GitHub"),
+        ComboOption::new(UpdateSource::Gitee.value(), "Gitee"),
         ComboOption::new(UpdateSource::Cnb.value(), "CNB"),
     ]
 }
@@ -594,7 +595,7 @@ impl AppView {
                 .field_width(120.0)
                 .height(28.0)
                 .text_size(12.5)
-                // Only GitHub and CNB: a search box over two rows is one click of friction.
+                // Only three rows: a search box over them is one click of friction.
                 .searchable(false)
                 .on_select(Rc::new(move |value, _window, cx| {
                     let _ = weak.update(cx, |app, cx| {
