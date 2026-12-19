@@ -232,7 +232,10 @@ jobs:
     name: Publish release
     needs: build
     # Only publish for version tags; a manual run just produces the downloadable artifacts.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # `!cancelled()` keeps a single failed platform leg (Linux arm64 runner, UPX download…) from
+    # blocking the release: the manifest only lists the archives that actually made it, and the
+    # updater simply reports "no asset for this platform" for a missing one.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
