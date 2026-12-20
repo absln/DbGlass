@@ -35,7 +35,7 @@ use super::{
     SelectAllTransfers, SwapLineUp, TRANSFER_LIST_CONTEXT, TREE_CONTEXT, ToggleComment,
     TreeCollapse, TreeDown, TreeEnd, TreeExpand, TreeFocusSearch, TreeHome, TreeOpen, TreePageDown,
     TreePageUp, TreeRename, TreeSelectAll, TreeUp, USER_LIST_CONTEXT, UndoDesign, UserFocusSearch,
-    WORKSPACE_CONTEXT,
+    WORKSPACE_CONTEXT, OpenSettingsMenu,
 };
 
 /// Where a command lives, for grouping the 快捷键 page.
@@ -292,6 +292,16 @@ pub(super) const COMMANDS: &[Command] = &[
         // ⌘Q quits on macOS.
         mac_defaults: Some(&["cmd-shift-n"]),
         bind: bind!(NewQueryTab),
+    },
+    Command {
+        id: "general.options",
+        label_key: "keymap.general.options",
+        group: CommandGroup::General,
+        context: WORKSPACE_CONTEXT,
+        defaults: &["ctrl-,"],
+        // macOS 的「设置」在 ⌘, 上，和系统惯例一致。
+        mac_defaults: Some(&["cmd-,"]),
+        bind: bind!(super::OpenSettingsMenu),
     },
     nav_command!(
         CommandGroup::General,
