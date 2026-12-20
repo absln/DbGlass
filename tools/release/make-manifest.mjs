@@ -1,24 +1,27 @@
 #!/usr/bin/env node
-// Generate the updater's static release manifest, the file the app reads through
-// `self_update::backends::manifest` (schema 1) instead of GitHub's rate-limited REST API.
+// 生成自动更新用的静态清单（schema 1），三款应用（FastCompare / DbGlass / MarkDocs）共用这一份。
 //
-//   node tools/release/make-manifest.mjs --dir dist --tag v0.1.19 --version 0.1.19 \
-//     --base-url https://github.com/absln/dbglass/releases/download/v0.1.19/ \
+//   node tools/release/make-manifest.mjs --dir dist --tag v0.1.3 --version 0.1.3 \
+//     --base-url https://github.com/absln/FastCompare/releases/download/v0.1.3/ \
 //     --out dist/latest.json
 //
-// Only the portable archives are listed: `self_update` picks one by the `PLATFORM` substring in its
-// name (see `crates/dbglass-app/src/app/update.rs`) and verifies the `sha256` digest before it
-// installs anything. Run it again with the CNB base URL to mint the mirror copy (see
-// `.github/workflows/sync-cnb.yml`).
+// 产物：
+//   { "schema": 1, "releases": [{ "version", "date", "assets": [{ "name", "url", "digest" }] }] }
+// 客户端按资产名里的平台串（windows-x64 / win64 / linux-arm64 …）挑自己那一份，装前核对
+// `sha256:<hex>`。换成镜像地址（Gitee / CNB）再跑一次就得到镜像清单，不用另写脚本。
+//
+// 该文件在三仓库逐字节相同：差异只靠命令行参数表达，改一处就三处一起同步。
+// 契约见 docs/RELEASE.md。
 
 import { createHash } from "node:crypto";
 import { createReadStream, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const ASSET = /^DbGlass-.*\.(zip|tar\.gz)$/i;
+// 认 `<App>-<ver>-<platform>.zip|.tar.gz`；`--asset-prefix FastCompare-` 可再收窄
+const ASSET = /^[A-Za-z][A-Za-z0-9._]*-.*\.(zip|tar\.gz)$/i;
 
 function parseArgs(argv) {
-  const args = { dir: "", tag: "", version: "", baseUrl: "", out: "", date: "" };
+  const args = { dir: "", tag: "", version: "", baseUrl: "", out: "", date: "", prefix: "" };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === "--dir") args.dir = argv[++index];
@@ -27,6 +30,7 @@ function parseArgs(argv) {
     else if (arg === "--base-url") args.baseUrl = argv[++index];
     else if (arg === "--out") args.out = argv[++index];
     else if (arg === "--date") args.date = argv[++index];
+    else if (arg === "--asset-prefix") args.prefix = argv[++index];
     else throw new Error(`Unknown argument: ${arg}`);
   }
   for (const key of ["dir", "tag", "version", "baseUrl", "out"]) {
@@ -48,15 +52,17 @@ function sha256(path) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const names = readdirSync(args.dir)
-    .filter((name) => ASSET.test(name) && statSync(join(args.dir, name)).isFile())
-    .sort((left, right) => left.localeCompare(right));
-  if (names.length === 0) throw new Error(`No DbGlass archives in ${args.dir}`);
-
   const version = args.version.trim().replace(/^v/, "");
   if (version !== args.tag.trim().replace(/^v/, "")) {
     throw new Error(`--version ${args.version} does not match tag ${args.tag}`);
   }
+  // 只收本次版本的包：dist 里留着的历史 zip 不该混进清单
+  const names = readdirSync(args.dir)
+    .filter((name) => ASSET.test(name) && statSync(join(args.dir, name)).isFile())
+    .filter((name) => name.includes(`-${version}-`) || name.includes(`_${version}_`))
+    .filter((name) => !args.prefix || name.startsWith(args.prefix))
+    .sort((left, right) => left.localeCompare(right));
+  if (names.length === 0) throw new Error(`No ${version} archives in ${args.dir}`);
 
   const assets = [];
   for (const name of names) {
