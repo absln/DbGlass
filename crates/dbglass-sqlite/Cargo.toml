@@ -15,3 +15,6 @@ sqlx = { workspace = true, features = ["sqlite"] }
 [dev-dependencies]
 tokio.workspace = true
 sqlx = { workspace = true, features = ["sqlite"] }
+
+[lints]
+workspace = true

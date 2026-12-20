@@ -28,3 +28,6 @@ tiberius = { workspace = true, features = ["winauth"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

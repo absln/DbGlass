@@ -75,3 +75,6 @@ libc = "0.2"
 [dev-dependencies]
 # UI tests render the SQL editor in a real (headless) gpui-kit window.
 gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

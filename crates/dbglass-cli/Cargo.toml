@@ -23,3 +23,6 @@ dbglass-oracle.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
 tokio.workspace = true
+
+[lints]
+workspace = true

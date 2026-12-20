@@ -11,3 +11,6 @@ authors.workspace = true
 dbglass-core.workspace = true
 rust_xlsxwriter.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true
