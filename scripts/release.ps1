@@ -34,7 +34,7 @@ $cfg = @{
     GiteeSlug  = ''                                               # DbGlass 的镜像走 CNB，不发 Gitee
     Packages   = @('dbglass-app')
     ExeMap     = [ordered]@{
-        'DbGlass.exe' = 'DbGlass.exe'
+        'DbGlass' = 'DbGlass'
     }
     Extra      = [ordered]@{}
     Readme     = ''
@@ -64,6 +64,8 @@ $tag = "v$Version"
 # 平台串可以用 -Platform 覆盖：同一个版本会攒多个平台的包在 dist 里，清单自动收全。
 $Platform = if ($Platform) { $Platform } else { $cfg.Platform }
 $name = "$App-$Version-$Platform"
+# exe 后缀跟着宿主走：Windows 上是 .exe，Linux 上没有
+$ext = if ($IsWindows) { '.exe' } else { '' }
 Write-Step "版本 $Version（tag $tag，平台 $Platform）"
 
 $commit = (git rev-parse --short HEAD).Trim()
@@ -97,9 +99,9 @@ if (Test-Path 'stage') { Remove-Item 'stage' -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 $produced = @()
-foreach ($src in $cfg.ExeMap.Keys) {
-    $from = "target/release/$src"
-    $to = $cfg.ExeMap[$src]
+foreach ($stem in $cfg.ExeMap.Keys) {
+    $from = "target/release/$stem$ext"
+    $to = "$($cfg.ExeMap[$stem])$ext"
     if (-not (Test-Path $from)) { throw "缺产物：$from" }
     Copy-Item $from "$stage/$to"
     $produced += $from
@@ -119,8 +121,8 @@ if ($cfg.Readme) {
 
 New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
 if ($cfg.DistFlat) {
-    foreach ($src in $cfg.ExeMap.Keys) {
-        Copy-Item "target/release/$src" "dist/$($cfg.ExeMap[$src])" -Force
+    foreach ($stem in $cfg.ExeMap.Keys) {
+        Copy-Item "target/release/$stem$ext" "dist/$($cfg.ExeMap[$stem])$ext" -Force
     }
     if ($cfg.Readme) { Copy-Item "$stage/$($cfg.ReadmeAs)" "dist/$($cfg.ReadmeAs)" -Force }
 }
@@ -166,7 +168,8 @@ if ($cfg.CopyManifestToRoot) {
 }
 
 if ($Register -and $cfg.RegisterArgs) {
-    $exeForRegister = "target/release/$(@($cfg.ExeMap.Keys)[0])"
+    $firstStem = @($cfg.ExeMap.Keys)[0]
+    $exeForRegister = "target/release/$firstStem$ext"
     Write-Step "注册：$exeForRegister $($cfg.RegisterArgs)"
     & $exeForRegister $cfg.RegisterArgs
 }
@@ -177,9 +180,9 @@ $lines = @(
     "包：dist/$name.$Archive",
     ''
 )
-foreach ($src in $cfg.ExeMap.Keys) {
-    $item = Get-Item "target/release/$src"
-    $lines += ("{0,-22} {1,12:N0} B  SHA256 {2}" -f $cfg.ExeMap[$src], $item.Length, (Get-FileHash $item -Algorithm SHA256).Hash)
+foreach ($stem in $cfg.ExeMap.Keys) {
+    $item = Get-Item "target/release/$stem$ext"
+    $lines += ("{0,-22} {1,12:N0} B  SHA256 {2}" -f "$($cfg.ExeMap[$stem])$ext", $item.Length, (Get-FileHash $item -Algorithm SHA256).Hash)
 }
 $lines += ("{0,-22} {1,12:N0} B  SHA256 {2}" -f $assetItem.Name, $assetItem.Length, $assetSha)
 if ($Notes) { $lines += '', $Notes }
