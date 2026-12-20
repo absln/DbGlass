@@ -36,8 +36,7 @@ const GITEE_REPO: &str = "absln/dbglass";
 /// sources can be tried in any order.
 const GITHUB_MANIFEST: &str =
     "https://github.com/absln/dbglass/releases/latest/download/latest.json";
-const GITEE_MANIFEST: &str =
-    "https://gitee.com/absln/dbglass/raw/main/latest-gitee.json";
+const GITEE_MANIFEST: &str = "https://gitee.com/absln/dbglass/raw/main/latest-gitee.json";
 const CNB_MANIFEST: &str = "https://cnb.cool/absln/dbglass/-/releases/latest/download/latest.json";
 
 /// How long a manifest fetch may take before the next source is tried.
@@ -1203,7 +1202,10 @@ mod tests {
             "https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md"
         );
         let gitee = changelog_urls(UpdateSource::Gitee, "CHANGELOG_zh.md");
-        assert_eq!(gitee[0], "https://gitee.com/absln/dbglass/raw/main/CHANGELOG_zh.md");
+        assert_eq!(
+            gitee[0],
+            "https://gitee.com/absln/dbglass/raw/main/CHANGELOG_zh.md"
+        );
     }
 
     #[test]
