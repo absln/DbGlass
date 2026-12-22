@@ -1486,6 +1486,7 @@ impl TreePane {
         };
 
         let click_app = self.app.clone();
+        let chevron_app = self.app.clone();
         let menu_app = self.app.clone();
         let drag_app = self.app.clone();
         let drag_id = connection.id.clone();
@@ -1610,7 +1611,24 @@ impl TreePane {
                 }),
             )
             .child(if connected {
-                tree_chevron(connection.expanded, theme.chevron)
+                // The chevron expands and collapses on its own, so a connection needs no
+                // double-click to open and the click never falls through to the row (which would
+                // toggle it a second time in 单击模式).
+                div()
+                    .id(SharedString::from(format!("conn-toggle-{index}")))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .flex_none()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |_this, _event, _window, cx| {
+                        cx.stop_propagation();
+                        let _ = chevron_app.update(cx, |app, cx| app.toggle_expand(index, cx));
+                    }))
+                    .child(tree_chevron(connection.expanded, theme.chevron))
+                    .into_any_element()
             } else {
                 chevron_spacer()
             })
@@ -1834,6 +1852,9 @@ impl TreePane {
                     .flex_none()
                     .cursor_pointer()
                     .on_click(cx.listener(move |_this, _event, _window, cx| {
+                        // The chevron owns the expansion: without this the row's own click would
+                        // toggle the same database again (a no-op in 单击模式).
+                        cx.stop_propagation();
                         let _ = chevron_app.update(cx, |app, cx| {
                             app.open_database(connection_index, database_index, cx);
                         });
@@ -2358,7 +2379,9 @@ impl TreePane {
         };
         let click_id = cat_id.clone();
         let click_schema = schema.map(str::to_string);
+        let chevron_schema = schema.map(str::to_string);
         let app = self.app.clone();
+        let chevron_app = self.app.clone();
         let menu_app = self.app.clone();
         let menu_schema = schema.map(str::to_string);
         // 函数 loads its routines when the category expands; its own row spins while they arrive.
@@ -2386,14 +2409,21 @@ impl TreePane {
             .when(!selected, move |style| {
                 style.hover(move |style| style.bg(rgb(theme.tree_hover_bg)))
             })
-            .on_click(cx.listener(move |this, _event, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.commit_pending_rename(cx);
                 this.selected_table = None;
                 window.focus(&this.focus, cx);
                 this.selected = Some(click_id.clone());
+                let click_count = event.click_count();
                 let schema = click_schema.clone();
                 let _ = app.update(cx, |app, cx| {
-                    app.toggle_category(connection_index, database_index, schema, category, cx);
+                    // A plain click only selects the category; expanding takes a double-click (a
+                    // single click in 单击模式) or its chevron. Toggling on every click made a
+                    // double-click expand and collapse again, so nothing appeared to happen.
+                    if app.click_opens(click_count, event.modifiers()) {
+                        app.toggle_category(connection_index, database_index, schema, category, cx);
+                    }
+                    cx.notify();
                 });
             }))
             .on_mouse_down(
@@ -2432,7 +2462,35 @@ impl TreePane {
                     cx.notify();
                 }),
             )
-            .child(tree_chevron(expanded, theme.chevron))
+            .child(
+                // The chevron is its own target so the arrow expands the category whatever the
+                // click mode is, without the row's select-only click getting in the way.
+                div()
+                    .id(SharedString::from(format!(
+                        "cat-toggle-{connection_index}-{database_index}-{scope}-{}",
+                        category.id()
+                    )))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .flex_none()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |_this, _event, _window, cx| {
+                        cx.stop_propagation();
+                        let _ = chevron_app.update(cx, |app, cx| {
+                            app.toggle_category(
+                                connection_index,
+                                database_index,
+                                chevron_schema.clone(),
+                                category,
+                                cx,
+                            );
+                        });
+                    }))
+                    .child(tree_chevron(expanded, theme.chevron)),
+            )
             .child(tree_icon(category.icon_path(), icon_color))
             .child(
                 div()
@@ -2821,6 +2879,9 @@ impl TreePane {
         let toggle_app = self.app.clone();
         let toggle_database = database_name.clone();
         let toggle_name = table.name.clone();
+        let column_app = self.app.clone();
+        let column_open_database = database_name.clone();
+        let column_open_table = table.name.clone();
         let row = div()
             .id(SharedString::from(table_id.clone()))
             .flex()
@@ -2855,6 +2916,9 @@ impl TreePane {
                 window.focus(&this.focus, cx);
                 this.selected = Some(click_id.clone());
                 let click_count = event.click_count();
+                let opens = column_app
+                    .read_with(cx, |app, _| app.click_opens(click_count, event.modifiers()))
+                    .unwrap_or(false);
                 let _ = app.update(cx, |app, cx| {
                     app.select_object_from_tree(
                         connection_index,
@@ -2863,7 +2927,7 @@ impl TreePane {
                         Some(is_view),
                         cx,
                     );
-                    if app.click_opens(click_count, event.modifiers()) {
+                    if opens {
                         app.select_table(
                             connection_index,
                             database_name.clone(),
@@ -2877,6 +2941,25 @@ impl TreePane {
                         app.set_info_table(connection_index, database_index, table_name.clone());
                     }
                 });
+                // Opening the table also shows its fields, so a double-click expands the row just
+                // like every other branch of the tree; the chevron still toggles them on its own.
+                // Deferred because the column level redraws this very pane, which the listener
+                // already holds.
+                if opens {
+                    let column_app = column_app.clone();
+                    let column_database = column_open_database.clone();
+                    let column_table = column_open_table.clone();
+                    cx.defer(move |cx| {
+                        let _ = column_app.update(cx, |app, cx| {
+                            app.toggle_table_columns(
+                                connection_index,
+                                &column_database,
+                                &column_table,
+                                cx,
+                            );
+                        });
+                    });
+                }
                 cx.notify();
             }))
             .on_mouse_down(
@@ -2917,35 +3000,25 @@ impl TreePane {
                     .h(px(14.0))
                     .flex_none()
                     .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_this, _event, _window, cx| {
-                            cx.stop_propagation();
-                            let app = toggle_app.clone();
-                            let database = toggle_database.clone();
-                            let table = toggle_name.clone();
-                            // Opening or closing the column level redraws the tree pane, and this
-                            // listener already holds that pane: updating it again here would lease
-                            // the same entity twice and abort the app. Defer one cycle so the
-                            // handler has returned first, as the other row handlers do.
-                            cx.defer(move |cx| {
-                                let _ = app.update(cx, |app, cx| {
-                                    app.toggle_table_columns(
-                                        connection_index,
-                                        &database,
-                                        &table,
-                                        cx,
-                                    );
-                                });
-                            });
-                            cx.notify();
-                        }),
-                    )
-                    // The row's own click selects/opens the table; the chevron only owns the
-                    // column level, so it swallows the click instead of letting it bubble up.
-                    .on_click(cx.listener(|_this, _event: &ClickEvent, _window, cx| {
+                    .on_click(cx.listener(move |_this, _event: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
+                        let app = toggle_app.clone();
+                        let database = toggle_database.clone();
+                        let table = toggle_name.clone();
+                        // Opening or closing the column level redraws the tree pane, and this
+                        // listener already holds that pane: updating it again here would lease
+                        // the same entity twice and abort the app. Defer one cycle so the
+                        // handler has returned first, as the other row handlers do.
+                        cx.defer(move |cx| {
+                            let _ = app.update(cx, |app, cx| {
+                                app.toggle_table_columns(connection_index, &database, &table, cx);
+                            });
+                        });
+                        cx.notify();
                     }))
+                    // The row's own click selects/opens the table; the chevron only owns the
+                    // column level, so its handler swallows the click instead of letting it
+                    // bubble up.
                     .child(tree_chevron(expanded_columns, theme.chevron)),
             )
             .child(tree_icon(
@@ -3497,6 +3570,7 @@ impl TreePane {
                     .flex_none()
                     .cursor_pointer()
                     .on_click(cx.listener(move |_this, _event, _window, cx| {
+                        cx.stop_propagation();
                         let _ = toggle_app.update(cx, |app, cx| app.toggle_group(id, cx));
                     }))
                     .child(tree_chevron(expanded, theme.chevron)),

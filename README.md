@@ -155,7 +155,6 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 
 ## 更新日志
 
-每个版本及其变更内容见 [`CHANGELOG_zh.md`](CHANGELOG_zh.md)。
 
 ## 开源协议
 
