@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "releases": [
+    {
+      "version": "0.1.28",
+      "date": "2026-12-22T16:27:38Z",
+      "assets": [
+        {
+          "name": "DbGlass-0.1.28-linux-arm64.tar.gz",
+          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.28/DbGlass-0.1.28-linux-arm64.tar.gz",
+          "digest": "sha256:6dc6b52406768a88508dbbcc557599df6142ca1de758e22662a5b6657787511f"
+        },
+        {
+          "name": "DbGlass-0.1.28-linux-x64.tar.gz",
+          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.28/DbGlass-0.1.28-linux-x64.tar.gz",
+          "digest": "sha256:33cebc50025934aff2ffcb87fe26569d1978a36c95c0e8ba981e181c5b1945a9"
+        },
+        {
+          "name": "DbGlass-0.1.28-macos-arm64.tar.gz",
+          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.28/DbGlass-0.1.28-macos-arm64.tar.gz",
+          "digest": "sha256:315fa1367dbc125fcb24e610000d66f68ec242b94604e4de86ee558e20b06e92"
+        },
+        {
+          "name": "DbGlass-0.1.28-windows-arm64.zip",
+          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.28/DbGlass-0.1.28-windows-arm64.zip",
+          "digest": "sha256:d8bd88af71fd2a78a799cfd9b8eac9c805418e416a47c186d6e0b0cdcea8a80c"
+        },
+        {
+          "name": "DbGlass-0.1.28-windows-x64.zip",
+          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.28/DbGlass-0.1.28-windows-x64.zip",
+          "digest": "sha256:dba091e1712001447d98d1797c36bac6713162992c73bf86c0de59fbd70ec2b5"
+        }
+      ]
+    }
+  ]
+}
