@@ -9,6 +9,20 @@ All notable changes to DbGlass are documented in this file. The format is based 
 UI labels are quoted as the app shows them, so this file quotes the English strings;
 [`CHANGELOG_zh.md`](CHANGELOG_zh.md) quotes the 简体中文 ones.
 
+## [0.1.28] - 2026-12-22
+
+### Added
+
+- Connection tree: a field row's context menu copies the field name, or the field name with its
+  type, with the name quoted for the connection's dialect.
+
+### Changed
+
+- Release: the macOS channel is back — CI builds `macos-arm64` and `macos-x64` `DbGlass.app`
+  archives (ad-hoc signed, macOS 12 or newer).
+- Mirror: the CNB token is now read from the `CNB_TOKEN` environment secret, so the mirror no
+  longer needs a repository-level secret.
+
 ## [0.1.27] - 2026-12-17
 
 ### Added

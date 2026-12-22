@@ -1578,6 +1578,12 @@ enum ContextTarget {
         /// Which pane the row was right-clicked in, so Rename edits the name in place there.
         pane: RowPane,
     },
+    /// A field row under an expanded table in the connection tree (复制字段名 / 复制字段名和类型).
+    Column {
+        connection_index: usize,
+        name: String,
+        data_type: String,
+    },
     /// The Tables category node in the connection tree (新建表 / 导入向导 / 导出向导 / 刷新).
     TableCategory {
         connection_index: usize,
@@ -6436,13 +6442,14 @@ mod tests {
         let english = keys(&english);
         // The app ships two languages; every other locale file has been retired, so this is the
         // complete set the parity check has to cover.
-        let name = "zh-CN.yml";
-        let text = std::fs::read_to_string(dir.join(name)).expect("locale file is readable");
-        let locale = keys(&text);
-        let missing: Vec<_> = english.difference(&locale).collect();
-        let extra: Vec<_> = locale.difference(&english).collect();
-        assert!(missing.is_empty(), "{name} is missing keys: {missing:?}");
-        assert!(extra.is_empty(), "{name} has keys not in en.yml: {extra:?}");
+        for name in ["zh-CN.yml"] {
+            let text = std::fs::read_to_string(dir.join(name)).expect("locale file is readable");
+            let locale = keys(&text);
+            let missing: Vec<_> = english.difference(&locale).collect();
+            let extra: Vec<_> = locale.difference(&english).collect();
+            assert!(missing.is_empty(), "{name} is missing keys: {missing:?}");
+            assert!(extra.is_empty(), "{name} has keys not in en.yml: {extra:?}");
+        }
     }
 
     #[test]

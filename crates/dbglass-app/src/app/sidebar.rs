@@ -153,89 +153,117 @@ fn tree_message_row(theme: Theme, indent: f32, text: String) -> AnyElement {
         .into_any_element()
 }
 
-/// One column leaf under an expanded table row: the column name, its type dimmed on the right, and
-/// a drag that pastes the quoted column name into a SQL editor at the caret.
-fn tree_column_row(
-    theme: Theme,
-    indent: f32,
-    connection_index: usize,
-    database: &str,
-    table: &str,
-    column: &TreeColumn,
-) -> AnyElement {
-    let drag_label = format!("{}.{}", table, column.name);
-    div()
-        .id(SharedString::from(format!(
-            "col-{connection_index}-{database}-{table}-{}",
-            column.name
-        )))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .w_full()
-        .h(px(20.0))
-        .pl(px(indent + 14.0))
-        .pr_2()
-        .rounded_sm()
-        .cursor_pointer()
-        .hover(move |style| style.bg(rgb(theme.tree_hover_bg)))
-        .child(tree_icon(
-            if column.primary_key {
-                "icons/primary_key.svg"
-            } else {
-                "icons/field_filter.svg"
-            },
-            if column.primary_key {
-                theme.warning
-            } else {
-                theme.text_muted
-            },
-        ))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_size(px(12.5))
-                .child(column.name.clone()),
-        )
-        .child({
-            // The type can be as long as `timestamp(3) without time zone`, which a narrow tree
-            // would otherwise cut mid-word with nothing to tell the user what it said. Cap it,
-            // ellipsize what does not fit, and hang the full type off a tooltip.
-            let mut data_type = div()
-                .id(SharedString::from(format!(
-                    "col-type-{connection_index}-{database}-{table}-{}",
-                    column.name
-                )))
-                .flex_none()
-                .max_w(px(120.0))
-                .truncate()
-                .text_size(px(11.0))
-                .text_color(rgb(theme.text_muted));
-            if ui::approx_text_width(&column.data_type) > 120.0 {
-                data_type = data_type.tooltip(ui::text_tooltip(column.data_type.clone()));
-            }
-            data_type.child(column.data_type.clone())
-        })
-        .on_drag(
-            DraggedObject {
-                connection: connection_index,
-                table: table.to_string(),
-                column: Some(column.name.clone()),
-                label: drag_label.clone(),
-            },
-            move |_dragged, _offset, _window, cx| {
-                cx.new(|_| ObjectDragPreview {
-                    theme,
+/// One column leaf under an expanded table row: the column name, its type dimmed on the right, a
+/// drag that pastes the quoted column name into a SQL editor at the caret, and a right-click menu
+/// that copies the field name or the name with its type.
+#[allow(clippy::too_many_arguments)]
+impl TreePane {
+    fn render_column_row(
+        &self,
+        theme: Theme,
+        indent: f32,
+        connection_index: usize,
+        database: &str,
+        table: &str,
+        column: &TreeColumn,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let drag_label = format!("{}.{}", table, column.name);
+        let menu_app = self.app.clone();
+        let menu_name = column.name.clone();
+        let menu_type = column.data_type.clone();
+        div()
+            .id(SharedString::from(format!(
+                "col-{connection_index}-{database}-{table}-{}",
+                column.name
+            )))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .h(px(20.0))
+            .pl(px(indent + 14.0))
+            .pr_2()
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(move |style| style.bg(rgb(theme.tree_hover_bg)))
+            .child(tree_icon(
+                if column.primary_key {
+                    "icons/primary_key.svg"
+                } else {
+                    "icons/field_filter.svg"
+                },
+                if column.primary_key {
+                    theme.warning
+                } else {
+                    theme.text_muted
+                },
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_size(px(12.5))
+                    .child(column.name.clone()),
+            )
+            .child({
+                // The type can be as long as `timestamp(3) without time zone`, which a narrow tree
+                // would otherwise cut mid-word with nothing to tell the user what it said. Cap it,
+                // ellipsize what does not fit, and hang the full type off a tooltip.
+                let mut data_type = div()
+                    .id(SharedString::from(format!(
+                        "col-type-{connection_index}-{database}-{table}-{}",
+                        column.name
+                    )))
+                    .flex_none()
+                    .max_w(px(120.0))
+                    .truncate()
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme.text_muted));
+                if ui::approx_text_width(&column.data_type) > 120.0 {
+                    data_type = data_type.tooltip(ui::text_tooltip(column.data_type.clone()));
+                }
+                data_type.child(column.data_type.clone())
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.selected = None;
+                    this.selected_table = None;
+                    let _ = menu_app.update(cx, |app, cx| {
+                        app.context_menu = Some(ContextMenu {
+                            target: ContextTarget::Column {
+                                connection_index,
+                                name: menu_name.clone(),
+                                data_type: menu_type.clone(),
+                            },
+                            position: event.position,
+                        });
+                        cx.notify();
+                    });
+                }),
+            )
+            .on_drag(
+                DraggedObject {
+                    connection: connection_index,
+                    table: table.to_string(),
+                    column: Some(column.name.clone()),
                     label: drag_label.clone(),
-                    column: true,
-                })
-            },
-        )
-        .into_any_element()
+                },
+                move |_dragged, _offset, _window, cx| {
+                    cx.new(|_| ObjectDragPreview {
+                        theme,
+                        label: drag_label.clone(),
+                        column: true,
+                    })
+                },
+            )
+            .into_any_element()
+    }
 }
 
 /// Split a schema-qualified object name (`dbo.users`) into `(schema, object)`.
@@ -3078,13 +3106,14 @@ impl TreePane {
             }
             TableColumns::Loaded(columns) => {
                 for column in columns {
-                    rows = rows.child(tree_column_row(
+                    rows = rows.child(self.render_column_row(
                         theme,
                         child_indent,
                         connection_index,
                         &column_database,
                         &table.name,
                         column,
+                        cx,
                     ));
                 }
             }

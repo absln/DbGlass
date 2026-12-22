@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The macOS app bundle's Info.plist, filled in by the release workflow (see `.github/workflows/release.yml`):
+  every version placeholder below is replaced with the tag's version. `CFBundleIdentifier` is the app's
+  stable LaunchServices identity, so it must never change: macOS keys permissions, window state and the
+  Dock's "keep in Dock" entry off it.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<!-- Must match the executable the workflow copies to Contents/MacOS. -->
+	<key>CFBundleExecutable</key>
+	<string>DbGlass</string>
+	<!-- The bare name of Contents/Resources/AppIcon.icns (macOS appends the extension). -->
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.absln.dbglass</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<!-- What the menu bar shows; without a bundle it falls back to the executable's file name. -->
+	<key>CFBundleName</key>
+	<string>DbGlass</string>
+	<key>CFBundleDisplayName</key>
+	<string>DbGlass</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<!-- Keeps the bundle's floor in step with MACOSX_DEPLOYMENT_TARGET in the release workflow. -->
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>MIT · https://github.com/absln/DbGlass</string>
+</dict>
+</plist>

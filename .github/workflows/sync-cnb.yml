@@ -6,10 +6,14 @@
 # release stays canonical: a failure here only leaves the CNB mirror behind, and the app's updater
 # falls back to the GitHub manifest (see `docs/update-sources.md`).
 #
-# Required repository secret: `CNB_TOKEN` — a CNB access token (https://cnb.cool/profile/token)
-# that can write the repository and its releases. Without it the job skips with a warning, so a
-# release still succeeds before the mirror is configured. Optional repository variable:
-# `CNB_REPOSITORY` (default `absln/dbglass`).
+# Required secret: `CNB_TOKEN` — a CNB access token (https://cnb.cool/profile/token) that can
+# write the repository and its releases. It may live either as a repository secret or — as this
+# repository does — as a secret of the `CNB_TOKEN` environment; the `sync` job declares that
+# environment below, which is what makes an environment secret visible here (a secret stored only
+# in an environment is invisible to a job that does not name it, and a caller cannot pass it down:
+# an `environment` is not allowed on a job that calls a reusable workflow). Without the token the
+# job skips with a warning, so a release still succeeds before the mirror is configured. Optional
+# repository variable: `CNB_REPOSITORY` (default `absln/dbglass`).
 name: Sync to CNB
 
 on:
@@ -19,9 +23,6 @@ on:
         description: Release tag to mirror (e.g. v0.1.19)
         required: true
         type: string
-    secrets:
-      CNB_TOKEN:
-        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -39,6 +40,9 @@ jobs:
   sync:
     name: Mirror ${{ inputs.tag }} to CNB
     runs-on: ubuntu-latest
+    # Name the environment, so its `CNB_TOKEN` secret reaches this job.
+    environment:
+      name: CNB_TOKEN
     # Tags and releases are mirrored per tag; overlapping runs would race each other's uploads.
     concurrency:
       group: sync-cnb-${{ inputs.tag }}

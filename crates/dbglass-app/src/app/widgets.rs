@@ -721,6 +721,36 @@ impl AppView {
                         }),
                     ));
             }
+            ContextTarget::Column {
+                connection_index,
+                name,
+                data_type,
+            } => {
+                // Copying a field off the tree: the bare quoted identifier for a SELECT list, or
+                // the identifier with its type, which is what a column list or a quick note needs.
+                let dialect = self.driver_dialect(*connection_index);
+                let quoted = dialect.quote_identifier(name);
+                let typed = format!("{quoted} {data_type}");
+                items = items
+                    .child(self.context_item(
+                        "column-copy-name",
+                        t!("tree.copy_column_name").to_string(),
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.context_menu = None;
+                            cx.write_to_clipboard(ClipboardItem::new_string(quoted.clone()));
+                            cx.notify();
+                        }),
+                    ))
+                    .child(self.context_item(
+                        "column-copy-type",
+                        t!("tree.copy_column_type").to_string(),
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.context_menu = None;
+                            cx.write_to_clipboard(ClipboardItem::new_string(typed.clone()));
+                            cx.notify();
+                        }),
+                    ));
+            }
             ContextTarget::Table {
                 connection_index,
                 database_index,

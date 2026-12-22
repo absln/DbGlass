@@ -6,6 +6,17 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.28] - 2026-12-22
+
+### 新增
+
+- 连接树：表下的字段行右键可“复制字段名”或“复制字段名和类型”（字段名按连接方言加引号）。
+
+### 变更
+
+- 发布：恢复 macOS 渠道，CI 产出 `macos-arm64` 与 `macos-x64` 的 `DbGlass.app` 压缩包（ad-hoc 签名，最低 macOS 12）。
+- 镜像：CNB 令牌改为从 `CNB_TOKEN` 环境密钥读取，镜像任务不再要求仓库级密钥。
+
 ## [0.1.27] - 2026-12-17
 
 ### 新增

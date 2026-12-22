@@ -1,22 +1,36 @@
 # Build and publish the portable DbGlass release archives when a `v*` tag is pushed.
 #
-# Produces four assets, one per platform/arch (the names MUST contain the `platform` tag the app
+# Produces six assets, one per platform/arch (the names MUST contain the `platform` tag the app
 # looks for in `crates/dbglass-app/src/app/update.rs`):
 #
 #   DbGlass-<version>-windows-x64.zip
 #   DbGlass-<version>-windows-arm64.zip
+#   DbGlass-<version>-macos-arm64.tar.gz
+#   DbGlass-<version>-macos-x64.tar.gz
 #   DbGlass-<version>-linux-x64.tar.gz
 #   DbGlass-<version>-linux-arm64.tar.gz
 #
-# Each archive holds the app at its root: `DbGlass.exe` on Windows, `DbGlass` on Linux.
+# Each archive holds the app at its root: `DbGlass.exe` on Windows, `DbGlass` on Linux, and
+# `DbGlass.app` (an app bundle: `Contents/MacOS/DbGlass` plus the Info.plist and `AppIcon.icns`
+# from `packaging/macos/`) on macOS — a raw Mach-O has no `CFBundleIconFile`, so Finder and the Dock
+# would only ever draw the generic executable icon.
 #
-# macOS is not built here: this fork ships Windows only, and the `.app` bundle assembly it needed
-# (`packaging/macos/`) was removed together with the macOS targets. The macOS code paths in the app
-# (`update.rs::configure_macos_layout`, `dock_icon.rs`) are untouched, so restoring the two
-# packaging files and the matrix entries below is enough to re-enable macOS releases.
+# Both macOS archives are built on the arm64 runner (macOS 15); `macos-x64` cross-compiles
+# `x86_64-apple-darwin` there because GitHub retired its Intel `macos-13` image, and the successor
+# `macos-15-intel` is itself scheduled to disappear after August 2027. `MACOSX_DEPLOYMENT_TARGET`
+# pins the minimum OS to macOS 12 (Monterey) — without it cc-rs stamps every C dependency with the
+# runner's SDK version, which would raise the whole binary's floor.
+#
+# The macOS bundle is ad-hoc signed only (no Developer ID, no notarization), so Gatekeeper still
+# shows "unidentified developer" on first launch of a quarantined download; users dismiss it with
+# right-click -> Open or `xattr -dr com.apple.quarantine DbGlass.app`. A quarantined bundle also
+# runs translocated (from a read-only randomized mount), where self_update refuses to swap it and
+# reports that the app must be moved first — that is the crate's `Error::AppTranslocated`.
 #
 # Linux and Windows executables are UPX-compressed with `--best --lzma`. UPX 5.3 supports
-# linux/amd64, linux/arm64 and win64/pe (x64 and arm64).
+# linux/amd64, linux/arm64 and win64/pe (x64 and arm64). macOS is deliberately left as built:
+# UPX refuses Mach-O without `--force-macos`, and its author states that forced-packed binaries do
+# not run on macOS 13+ (this app targets macOS 12+, but most users are on newer releases).
 # Linux keeps the packed ELF inside the portable tarball; unpack it with `upx -d DbGlass` if a
 # security scanner objects. The tag's version must equal the workspace `Cargo.toml` version,
 # otherwise the release job fails — the app reports its own `CARGO_PKG_VERSION` to the updater,
@@ -90,6 +104,14 @@ jobs:
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             platform: windows-arm64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          # Cross-compiled from the same arm64 runner; see the header note. The x86_64 std is
+          # installed by the `Install Rust` step.
+          - os: macos-15
+            target: x86_64-apple-darwin
+            platform: macos-x64
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             platform: linux-x64
@@ -103,6 +125,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      # macOS binaries must run on macOS 12 (Monterey) and later. Both arches use the same floor;
+      # see the header note. Set before any compilation so `cc` and rustc both honour it.
+      - name: Set macOS deployment target
+        if: runner.os == 'macOS'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -187,6 +215,34 @@ jobs:
           $name = "DbGlass-$ver-${{ matrix.platform }}.zip"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "target/${{ matrix.target }}/release/DbGlass.exe" -DestinationPath "dist/$name"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          ver="${GITHUB_REF_NAME#v}"
+          name="DbGlass-${ver}-${{ matrix.platform }}.tar.gz"
+          mkdir -p dist
+          app="dist/DbGlass.app"
+          rm -rf "$app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/DbGlass" "$app/Contents/MacOS/DbGlass"
+          sed "s/@VERSION@/${ver}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+          sh packaging/macos/make-icns.sh crates/dbglass-app/assets/logo_dock.png \
+            "$app/Contents/Resources/AppIcon.icns"
+          # Fail on a malformed property list or a missing icon rather than shipping a bundle
+          # macOS cannot read its name/icon/version from.
+          plutil -lint "$app/Contents/Info.plist"
+          test -s "$app/Contents/Resources/AppIcon.icns"
+          # Ad-hoc signing keeps the bundle's seal consistent after Contents/ was assembled (arm64
+          # binaries must carry a signature to launch at all). No Developer ID exists, so this does
+          # not satisfy Gatekeeper — see the header note. Verify the seal here, so a signing
+          # problem fails the job instead of shipping a bundle macOS refuses to launch.
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          tar -czf "dist/$name" -C dist DbGlass.app
+          rm -rf "$app"
+          ls -lh "dist/$name"
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -317,9 +373,9 @@ jobs:
     name: Mirror to CNB
     needs: release
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'absln/dbglass'
+    # No `secrets:` on purpose: the reusable workflow names the `CNB_TOKEN` environment itself,
+    # because a calling job may not name an environment and so cannot resolve that secret to pass.
     uses: ./.github/workflows/sync-cnb.yml
     with:
       tag: ${{ github.ref_name }}
-    secrets:
-      CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
 
