@@ -401,6 +401,9 @@ jobs:
       - name: Mirror to CNB
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          # `gh` reads GH_TOKEN; without it `gh release download` exits 4 (auth) — v0.1.28's
+          # back-fill hit exactly that.
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: ./scripts/ci/mirror-cnb.sh
 

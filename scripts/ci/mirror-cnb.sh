@@ -32,7 +32,8 @@ git fetch --no-tags origin '+refs/heads/*:refs/mirror/branches/*'
 git push "$cnb_remote" 'refs/mirror/branches/*:refs/heads/*' --force
 git push "$cnb_remote" --tags --force
 
-# Download the release as published: the mirror must serve byte-identical assets.
+# Download the release as published: the mirror must serve byte-identical assets. `gh` needs
+# GH_TOKEN (callers pass `${{ github.token }}`); without it, `gh release download` exits 4.
 mkdir -p dist
 GH_TOKEN="${GH_TOKEN:-}" gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir dist --clobber
 gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json name --jq '.name // ""' > release-name.txt
