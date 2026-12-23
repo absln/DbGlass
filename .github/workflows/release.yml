@@ -372,14 +372,35 @@ jobs:
   mirror-cnb:
     name: Mirror to CNB
     needs: release
+    runs-on: ubuntu-latest
     # Only the canonical repository is mirrored. No owner/repo comparison here: this workflow's
     # `github.repository` is `absln/DbGlass` and expression comparisons are case-sensitive, so an
     # equality check on the lowercase slug silently skipped every mirror run (v0.1.28). The mirror
     # is skipped only inside the upstream RustGrid repo this fork was imported from.
     if: startsWith(github.ref, 'refs/tags/v') && !endsWith(github.repository, '/RustGrid')
-    # No `secrets:` on purpose: the reusable workflow names the `CNB_TOKEN` environment itself,
-    # because a calling job may not name an environment and so cannot resolve that secret to pass.
-    uses: ./.github/workflows/sync-cnb.yml
-    with:
-      tag: ${{ github.ref_name }}
+    # The token is an environment secret, and an environment secret never reaches a reusable
+    # workflow called with `uses:` — so this is a plain job that names the environment and runs the
+    # shared script, the same one the dispatchable `Sync to CNB` workflow runs.
+    environment:
+      name: CNB_TOKEN
+    permissions:
+      contents: read
+    concurrency:
+      group: sync-cnb-${{ github.ref_name }}
+      cancel-in-progress: false
+    env:
+      CNB_REPOSITORY: ${{ vars.CNB_REPOSITORY || 'absln/dbglass' }}
+      # The mirror checks out the repository it mirrors, then pushes it to CNB.
+      GITHUB_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # All branches and tags, so the mirror can push them even on a tag checkout.
+          fetch-depth: 0
+
+      - name: Mirror to CNB
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/ci/mirror-cnb.sh
 
