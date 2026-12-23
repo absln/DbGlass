@@ -372,7 +372,11 @@ jobs:
   mirror-cnb:
     name: Mirror to CNB
     needs: release
-    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'absln/dbglass'
+    # Only the canonical repository is mirrored. No owner/repo comparison here: this workflow's
+    # `github.repository` is `absln/DbGlass` and expression comparisons are case-sensitive, so an
+    # equality check on the lowercase slug silently skipped every mirror run (v0.1.28). The mirror
+    # is skipped only inside the upstream RustGrid repo this fork was imported from.
+    if: startsWith(github.ref, 'refs/tags/v') && !endsWith(github.repository, '/RustGrid')
     # No `secrets:` on purpose: the reusable workflow names the `CNB_TOKEN` environment itself,
     # because a calling job may not name an environment and so cannot resolve that secret to pass.
     uses: ./.github/workflows/sync-cnb.yml
