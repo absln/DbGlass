@@ -1,9 +1,9 @@
 //! Opening files by dragging them onto the window (or launching DbGlass with one as its argument).
 //!
 //! The drop frame itself is deliberately generic: it says only that the file will be opened, so a
-//! future format plugs into [`classify_dropped_file`] instead of needing its own overlay. SQLite is
-//! the format implemented today: a dropped database file becomes an ordinary connection named after
-//! the file, added to the tree and opened. A file that already has a connection is not added twice:
+//! future format plugs into [`classify_dropped_file`] instead of needing its own overlay. SQLite,
+//! DuckDB and Parquet are the formats implemented today: a dropped file becomes an ordinary
+//! connection named after the file, added to the tree and opened. A file that already has a connection is not added twice:
 //! its connection is selected and opened again. While a file is dragged over the window, a scrim
 //! shows where it will land; the overlay is one element with a short opacity animation, so the
 //! indicator costs nothing per mouse move.
@@ -20,13 +20,35 @@ use super::*;
 /// check below is authoritative.
 pub(super) const SQLITE_EXTENSIONS: &[&str] = &["db", "db3", "s3db", "sl3", "sqlite", "sqlite3"];
 
+/// Conventional file extensions for DuckDB database files.
+pub(super) const DUCKDB_EXTENSIONS: &[&str] = &["duckdb", "ddb"];
+
+/// Conventional extension for Apache Parquet files.
+pub(super) const PARQUET_EXTENSIONS: &[&str] = &["parquet", "pq"];
+
+/// File filter shown by the New Connection form's file picker for a file-based engine.
+pub(super) const DUCKDB_FILE_EXTENSIONS: &[&str] = &["duckdb", "ddb", "parquet", "pq"];
+
+pub(super) fn file_picker_filter(driver: &str) -> (&'static str, &'static [&'static str]) {
+    if driver == "duckdb" {
+        ("DuckDB / Parquet", DUCKDB_FILE_EXTENSIONS)
+    } else {
+        ("SQLite", SQLITE_EXTENSIONS)
+    }
+}
+
 /// The 16-byte header every SQLite database file starts with.
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+
+/// The 4-byte magic at both ends of a Parquet file.
+const PARQUET_MAGIC: &[u8; 4] = b"PAR1";
 
 /// What a dropped file should be opened as. This is the extension point for new drag-and-drop
 /// formats: add a variant, classify it below, and handle it in [`AppView::open_dropped_file`].
 enum DroppedFile {
     SqliteDatabase(PathBuf),
+    DuckDbDatabase(PathBuf),
+    ParquetFile(PathBuf),
 }
 
 /// Whether `path` carries one of SQLite's conventional extensions. The header is authoritative for
@@ -34,22 +56,58 @@ enum DroppedFile {
 /// no readable header at drop time; the extension still says what the user meant to open, and the
 /// connection attempt reports a useful error instead of "unsupported".
 fn has_sqlite_extension(path: &Path) -> bool {
+    has_extension(path, SQLITE_EXTENSIONS)
+}
+
+fn has_extension(path: &Path, known: &[&str]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            SQLITE_EXTENSIONS
+            known
                 .iter()
-                .any(|known| known.eq_ignore_ascii_case(extension))
+                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
         })
 }
 
 /// Decide what a dropped file is. Unrecognised formats return `None`; the drop handler then shows
 /// the generic "unsupported file type" message.
 fn classify_dropped_file(path: &Path) -> Option<DroppedFile> {
-    if is_sqlite_file(path) || has_sqlite_extension(path) {
+    if is_sqlite_file(path) {
+        return Some(DroppedFile::SqliteDatabase(path.to_path_buf()));
+    }
+    if is_parquet_file(path) {
+        return Some(DroppedFile::ParquetFile(path.to_path_buf()));
+    }
+    if has_extension(path, DUCKDB_EXTENSIONS) {
+        return Some(DroppedFile::DuckDbDatabase(path.to_path_buf()));
+    }
+    if has_sqlite_extension(path) {
         return Some(DroppedFile::SqliteDatabase(path.to_path_buf()));
     }
     None
+}
+
+/// Whether `path` is a Parquet file: its first and last four bytes are both `PAR1`, or it carries
+/// a conventional extension (a file still being copied may not have a readable footer yet).
+fn is_parquet_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() < 8 {
+        return has_extension(path, PARQUET_EXTENSIONS);
+    }
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return has_extension(path, PARQUET_EXTENSIONS);
+    };
+    let mut head = [0u8; 4];
+    let mut tail = [0u8; 4];
+    let magic = file.read_exact(&mut head).is_ok()
+        && &head == PARQUET_MAGIC
+        && file.seek(SeekFrom::End(-4)).is_ok()
+        && file.read_exact(&mut tail).is_ok()
+        && &tail == PARQUET_MAGIC;
+    magic || has_extension(path, PARQUET_EXTENSIONS)
 }
 
 /// Whether `path` is a SQLite database file: either its header proves it, or it is an empty file
@@ -95,10 +153,10 @@ fn same_file(left: &str, right: &Path) -> bool {
 
 impl AppView {
     /// The index of an existing connection that already points at `path`.
-    fn sqlite_connection_index(&self, path: &Path) -> Option<usize> {
+    fn file_connection_index(&self, driver: &str, path: &Path) -> Option<usize> {
         let canonical = std::fs::canonicalize(path).ok();
         self.connections.iter().position(|node| {
-            if node.profile.driver.as_str() != "sqlite" {
+            if node.profile.driver.as_str() != driver {
                 return false;
             }
             let Some(database) = node.profile.database.as_deref() else {
@@ -116,7 +174,7 @@ impl AppView {
     }
 
     /// A connection name unique among the configured ones: the file stem, then `name (2)`.
-    fn unique_sqlite_name(&self, path: &Path) -> String {
+    fn unique_file_name(&self, path: &Path) -> String {
         let base = path
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -148,45 +206,63 @@ impl AppView {
     /// Open one classified dropped file. A new format adds its arm here and its classifier above.
     fn open_dropped_file(&mut self, file: DroppedFile, cx: &mut Context<'_, Self>) {
         match file {
-            DroppedFile::SqliteDatabase(path) => self.open_sqlite_file(path, cx),
+            DroppedFile::SqliteDatabase(path) => {
+                self.open_file_connection(path, "sqlite", BTreeMap::new(), cx)
+            }
+            DroppedFile::DuckDbDatabase(path) => {
+                self.open_file_connection(path, "duckdb", BTreeMap::new(), cx)
+            }
+            DroppedFile::ParquetFile(path) => {
+                let mut options = BTreeMap::new();
+                options.insert("duckdb.mode".to_string(), "parquet".to_string());
+                self.open_file_connection(path, "duckdb", options, cx)
+            }
         }
     }
 
-    /// Open a dropped (or command-line) SQLite file: reuse its connection when the file is already
-    /// configured, otherwise add and connect a new one named after the file. Command-line paths
-    /// have not been classified, so they are checked here; a dropped file already passed
-    /// [`classify_dropped_file`] and must not be rejected again by the header check.
-    pub(crate) fn open_sqlite_path(&mut self, path: PathBuf, cx: &mut Context<'_, Self>) {
-        if !is_sqlite_file(&path) {
+    /// Open a file passed on the command line or through the startup arguments. Paths have not
+    /// been classified yet, so they go through the same classifier as dropped files.
+    pub(crate) fn open_database_path(&mut self, path: PathBuf, cx: &mut Context<'_, Self>) {
+        let Some(file) = classify_dropped_file(&path) else {
             self.toast(
                 ToastKind::Error,
                 t!("file_drop.unsupported").to_string(),
                 cx,
             );
             return;
-        }
-        self.open_sqlite_file(path, cx);
+        };
+        self.open_dropped_file(file, cx);
     }
 
-    /// Open a file already known to be a SQLite database.
-    fn open_sqlite_file(&mut self, path: PathBuf, cx: &mut Context<'_, Self>) {
-        if let Some(index) = self.sqlite_connection_index(&path) {
+    /// Open a file already classified as a local database or Parquet file.
+    fn open_file_connection(
+        &mut self,
+        path: PathBuf,
+        driver: &str,
+        options: BTreeMap<String, String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(index) = self.file_connection_index(driver, &path) {
             self.focus_sqlite_connection(index, cx);
             return;
         }
 
+        let mut settings = ConnectionOptions::default();
+        if driver == "duckdb" && options.get("duckdb.mode").is_some_and(|m| m == "parquet") {
+            settings.read_only = true;
+        }
         let profile = ConnectionProfile {
             id: format!("conn-{}", crate::form::now_nanos()),
-            name: self.unique_sqlite_name(&path),
-            driver: DriverId::new("sqlite"),
+            name: self.unique_file_name(&path),
+            driver: DriverId::new(driver),
             host: String::new(),
             port: 0,
             username: String::new(),
             database: Some(path.to_string_lossy().into_owned()),
-            options: BTreeMap::new(),
-            settings: ConnectionOptions::default(),
+            options,
+            settings,
         };
-        self.connect_sqlite_profile(profile, cx);
+        self.connect_file_profile(profile, cx);
     }
 
     /// Select a connection and make sure it is open, then show its first database's objects.
@@ -262,7 +338,7 @@ impl AppView {
 
     /// Connect a freshly built SQLite profile, add it to the tree and open its database once the
     /// connection is up.
-    fn connect_sqlite_profile(&mut self, profile: ConnectionProfile, cx: &mut Context<'_, Self>) {
+    fn connect_file_profile(&mut self, profile: ConnectionProfile, cx: &mut Context<'_, Self>) {
         let Some(driver) = self.registry.get(&profile.driver) else {
             self.error_dialog = Some(t!("error.driver_missing").to_string());
             cx.notify();

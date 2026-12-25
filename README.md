@@ -46,7 +46,7 @@ MongoDB 数据库管理工具。它的界面布局和交互习惯对齐 Navicat�
 - **原生，而非 WebView** —— GPUI 元素由 GPU 直接渲染，不依赖浏览器引擎，单个二进制。
 - **兼容 Navicat** —— 相同的连接树、对象面板、工具栏与弹窗。
 - **可扩展的驱动层** —— 驱动与引擎解耦，新增数据库无需改动界面。
-- **Apache-2.0** —— 允许免费商用。
+- **MIT** —— 允许免费商用。
 
 ## 支持的数据库
 
@@ -55,6 +55,7 @@ MongoDB 数据库管理工具。它的界面布局和交互习惯对齐 Navicat�
 | MySQL                      | 5.1+                              | 已支持                            |
 | MariaDB                    | 10.0+                             | 已支持                            |
 | SQLite / SQLCipher         | SQLite 3.x；SQLCipher 3/4         | 已支持（SQLCipher 3/4 加密）      |
+| DuckDB                     | 1.x（含 bundled Parquet 扩展）     | 已支持（`.duckdb` 库；`.parquet` 只读直开） |
 | SQL Server                 | 2016+                             | 已支持                            |
 | PostgreSQL                 | 9.3+                              | 已支持                            |
 | Oracle                     | 19c+                              | 已支持（已测试 19c / 21c / 26ai） |
@@ -66,6 +67,7 @@ MongoDB 数据库管理工具。它的界面布局和交互习惯对齐 Navicat�
 
 ## 功能
 
+- **本地文件直开** —— 把 `.db` / `.sqlite` / `.duckdb` / `.parquet` 文件拖到窗口（或作为启动参数）即可建立连接并打开；Parquet 以 DuckDB 只读视图浏览，支持分页、筛选、排序和 SQL 查询。
 - **连接管理** —— 新建 / 编辑 / 删除、连接与密码提示、可拖拽的嵌套分组、按连接设置环境颜色
   （红 / 黄 / 绿）、TLS 与 SSH / SOCKS5 / HTTP 隧道，以及 DbGlass / Navicat / DBX 连接的
   导入和 DbGlass 连接导出。密码在磁盘上加密存储（XChaCha20-Poly1305），配置文件中不保存明文。
@@ -86,8 +88,8 @@ MongoDB 数据库管理工具。它的界面布局和交互习惯对齐 Navicat�
   逐表状态、行级差异、SQL 预览、运行日志和可保存的同步配置。
 - **备份与还原** —— DbGlass 自有的 `.dbbak` 容器（zstd 压缩），支持对象选择、保存备份配置、
   还原和提取 SQL。
-- **导入导出向导** —— Excel 工作簿、CSV 和 TXT 导入，支持字段映射和自动建表；整表或当前屏幕上
-  的行可导出为 `.xlsx` / `.csv` / `.sql` / `.txt`。
+- **导入导出向导** —— Excel 工作簿、CSV、TXT、Parquet 和 Arrow IPC 导入，支持字段映射和自动建表；
+  整表或当前屏幕上的行可导出为 `.xlsx` / `.csv` / `.sql` / `.txt` / `.parquet` / `.arrow`。
 - **视图与例程** —— 编辑视图、函数或存储过程定义，预览视图、解释其 SELECT，并运行函数或
   存储过程。
 - **Redis** —— 按命名空间浏览单机、Sentinel 和集群服务器；每个键有独立页面（字符串提供
@@ -110,6 +112,8 @@ cargo run -p dbglass-app
 ```
 
 生成的二进制文件名为 `DbGlass`。
+
+DuckDB 驱动采用内置源码编译（bundled），因此还需要 C++ 编译器（Windows 上为 MSVC Build Tools 的 `cl.exe`，Linux/macOS 为 clang 或 gcc）。
 
 在 Windows 上需要链接器和 C 编译器（sqlx 的 `ring` 依赖）。安装了 MSVC Build Tools 时
 默认工具链即可，否则请使用 GNU 工具链：
@@ -138,6 +142,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 - `crates/dbglass-core` —— 与引擎无关的领域层：驱动 / 连接 trait 与模型。
 - `crates/dbglass-mysql` —— MySQL 与 MariaDB 驱动。
 - `crates/dbglass-sqlite` —— SQLite 驱动。
+- `crates/dbglass-duckdb` —— DuckDB 驱动（`.duckdb` 数据库与 `.parquet` 只读视图）。
 - `crates/dbglass-sqlserver` —— SQL Server 驱动。
 - `crates/dbglass-postgresql` —— PostgreSQL 驱动。
 - `crates/dbglass-oracle` —— Oracle 驱动（Oracle 官方纯 Rust `oracledb` thin 驱动，无需 Instant Client）。
@@ -148,8 +153,8 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 - `crates/dbglass-tunnel` —— 共享的 SSH / SOCKS5 / HTTP 隧道，供网络驱动复用。
 - `crates/dbglass-odbc` —— 通用 ODBC 驱动（DB2、达梦 等）。
 - `crates/dbglass-backup` —— `.dbbak` 备份容器。
-- `crates/dbglass-export` —— 表数据导出器（`.xlsx` / `.csv` / `.sql` / `.txt`）。
-- `crates/dbglass-import` —— Excel / CSV / TXT 源文件读取。
+- `crates/dbglass-export` —— 表数据导出器（`.xlsx` / `.csv` / `.sql` / `.txt` / `.parquet` / `.arrow`）。
+- `crates/dbglass-import` —— Excel / CSV / TXT / Parquet / Arrow IPC 源文件读取。
 - `crates/dbglass-config` —— 带版本号的设置 / 连接配置，以及加密的密钥存储。
 - `crates/dbglass-app` —— GPUI 桌面应用（二进制 `DbGlass`）。
 
@@ -158,7 +163,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 
 ## 开源协议
 
-采用 **Apache License 2.0** 协议，允许商用。完整协议文本见 [`LICENSE`](LICENSE)。
+采用 **MIT** 协议，允许商用。完整协议文本见 [`LICENSE`](LICENSE)。
 
 ## 状态
 

@@ -15,6 +15,7 @@ impl AssetSource for Assets {
             "icons/mysql.svg" => Some(include_bytes!("../assets/icons/mysql.svg")),
             "icons/mariadb.svg" => Some(include_bytes!("../assets/icons/mariadb.svg")),
             "icons/sqlite.svg" => Some(include_bytes!("../assets/icons/sqlite.svg")),
+            "icons/duckdb.svg" => Some(include_bytes!("../assets/icons/duckdb.svg")),
             "icons/sqlserver.svg" => Some(include_bytes!("../assets/icons/sqlserver.svg")),
             "icons/postgresql.svg" => Some(include_bytes!("../assets/icons/postgresql.svg")),
             "icons/oracle.svg" => Some(include_bytes!("../assets/icons/oracle.svg")),

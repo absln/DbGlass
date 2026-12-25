@@ -8,13 +8,22 @@
 //! Excel workbooks (`.xlsx`, `.xls`, `.xlsm`, `.xlsb`, `.ods`) are read through `calamine` with
 //! its `dates` feature, so date-formatted cells arrive as dates instead of serial numbers. CSV
 //! (comma) and text (tab) are read with a small delimiter-aware parser that understands RFC 4180
-//! quoting; both decode as UTF-8, falling back to GB18030 for legacy Chinese files.
+//! quoting; both decode as UTF-8, falling back to GB18030 for legacy Chinese files. Parquet and
+//! Arrow IPC files are read column-by-column through `arrow` and `parquet`, then rendered as text
+//! with Arrow's value formatter so the rest of the wizard stays format-agnostic.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 
+use arrow::array::{Array, RecordBatch};
+use arrow::datatypes::SchemaRef;
+use arrow::ipc::reader::FileReader;
+use arrow::util::display::{ArrayFormatter, FormatOptions};
 use calamine::{Data, Reader, open_workbook_auto};
 use dbglass_core::ColumnDef;
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 /// A source-file error, rendered to the user by the wizard.
 #[derive(Debug, thiserror::Error)]
@@ -29,31 +38,39 @@ pub enum ImportError {
 pub type Result<T> = std::result::Result<T, ImportError>;
 
 /// The source formats the Import Wizard can read, in the order it offers them. A workbook has one
-/// table per worksheet; a delimited text file has a single table named after the file.
+/// table per worksheet; a delimited text, Parquet or Arrow IPC file has a single table named after
+/// the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
     Excel,
     Csv,
     Text,
+    Parquet,
+    Arrow,
 }
 
 impl SourceKind {
-    /// The source's table names: a workbook's worksheets, or the file stem for delimited text.
+    /// The source's table names: a workbook's worksheets, or the file stem for the single-table
+    /// formats.
     pub fn tables(self, path: &Path) -> Result<Vec<String>> {
         match self {
             SourceKind::Excel => sheet_names(path),
-            SourceKind::Csv | SourceKind::Text => Ok(vec![file_stem(path)]),
+            SourceKind::Csv | SourceKind::Text | SourceKind::Parquet | SourceKind::Arrow => {
+                Ok(vec![file_stem(path)])
+            }
         }
     }
 
-    /// Read one of [`SourceKind::tables`]. For delimited text `table` is only a label and the whole
-    /// file is read.
+    /// Read one of [`SourceKind::tables`]. For delimited and columnar single-table formats `table`
+    /// is only a label and the whole file is read.
     pub fn read(self, path: &Path, table: &str) -> Result<SheetData> {
         match self {
             SourceKind::Excel => read_sheet(path, table),
             // CSV is defined as comma-separated; TXT has no fixed delimiter, so detect it.
             SourceKind::Csv => read_delimited(path, Some(b',')),
             SourceKind::Text => read_delimited(path, None),
+            SourceKind::Parquet => read_parquet(path),
+            SourceKind::Arrow => read_arrow(path),
         }
     }
 }
@@ -88,6 +105,69 @@ pub fn read_sheet(path: &Path, sheet: &str) -> Result<SheetData> {
         .map(|row| row.iter().map(cell_to_string).collect())
         .collect();
     Ok(build_sheet(raw))
+}
+
+/// Read a Parquet file, streaming its row groups into Arrow record batches.
+fn read_parquet(path: &Path) -> Result<SheetData> {
+    let file = File::open(path).map_err(|error| ImportError::Open(error.to_string()))?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)
+        .map_err(|error| ImportError::Open(error.to_string()))?;
+    let schema = builder.schema().clone();
+    let reader = builder
+        .build()
+        .map_err(|error| ImportError::Read(error.to_string()))?;
+    collect_arrow(schema, reader)
+}
+
+/// Read an Arrow IPC file (the `.arrow`/`.ipc` format written by Arrow's `FileWriter`).
+fn read_arrow(path: &Path) -> Result<SheetData> {
+    let file = File::open(path).map_err(|error| ImportError::Open(error.to_string()))?;
+    let reader = FileReader::try_new(BufReader::new(file), None)
+        .map_err(|error| ImportError::Open(error.to_string()))?;
+    let schema = reader.schema().clone();
+    collect_arrow(schema, reader)
+}
+
+/// Turn Arrow record batches into the wizard's text-based [`SheetData`]. Column names come from
+/// the Arrow schema; each array is formatted once per batch with Arrow's value formatter, which
+/// handles nested types, decimals and temporal values without bespoke downcasts.
+fn collect_arrow<I>(schema: SchemaRef, batches: I) -> Result<SheetData>
+where
+    I: Iterator<Item = arrow::error::Result<RecordBatch>>,
+{
+    let headers: Vec<String> = normalise_headers(
+        schema
+            .fields()
+            .iter()
+            .map(|field| Some(field.name().clone()))
+            .collect(),
+    );
+    let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+    let options = FormatOptions::new().with_null("");
+    for batch in batches {
+        let batch = batch.map_err(|error| ImportError::Read(error.to_string()))?;
+        let mut formatters: Vec<ArrayFormatter<'_>> = Vec::with_capacity(batch.num_columns());
+        for column in batch.columns() {
+            let formatter = ArrayFormatter::try_new(column.as_ref(), &options)
+                .map_err(|error| ImportError::Read(error.to_string()))?;
+            formatters.push(formatter);
+        }
+        for row in 0..batch.num_rows() {
+            let mut cells = Vec::with_capacity(headers.len());
+            for (column, formatter) in batch.columns().iter().zip(&formatters) {
+                let value = if column.is_null(row) {
+                    None
+                } else {
+                    let text = formatter.value(row).to_string();
+                    (!text.is_empty()).then_some(text)
+                };
+                cells.push(value);
+            }
+            cells.resize(headers.len(), None);
+            rows.push(cells);
+        }
+    }
+    Ok(SheetData { headers, rows })
 }
 
 /// Read a delimited text file. `delimiter` is `None` to auto-detect the field delimiter.
@@ -541,6 +621,7 @@ fn is_time(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn blank_and_duplicate_headers_are_made_unique() {
@@ -676,5 +757,74 @@ mod tests {
             assert_eq!(sheet.headers, vec!["a", "b"], "for {text:?}");
             assert_eq!(sheet.rows, vec![vec![Some("1".into()), Some("2".into())]]);
         }
+    }
+
+    fn sample_batch() -> RecordBatch {
+        let schema = Arc::new(arrow::datatypes::Schema::new(vec![
+            arrow::datatypes::Field::new("id", arrow::datatypes::DataType::Int64, true),
+            arrow::datatypes::Field::new("name", arrow::datatypes::DataType::Utf8, true),
+            arrow::datatypes::Field::new("flag", arrow::datatypes::DataType::Boolean, true),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(arrow::array::Int64Array::from(vec![Some(1), None])),
+                Arc::new(arrow::array::StringArray::from(vec![
+                    Some("a,b"),
+                    Some("中文"),
+                ])),
+                Arc::new(arrow::array::BooleanArray::from(vec![
+                    Some(true),
+                    Some(false),
+                ])),
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn reads_parquet_and_arrow_ipc_files() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let batch = sample_batch();
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let parquet_path = std::env::temp_dir().join(format!("dbglass-import-{unique}.parquet"));
+        let arrow_path = std::env::temp_dir().join(format!("dbglass-import-{unique}.arrow"));
+
+        let file = File::create(&parquet_path).unwrap();
+        let mut writer = parquet::arrow::ArrowWriter::try_new(file, batch.schema(), None).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+
+        let file = File::create(&arrow_path).unwrap();
+        let mut writer =
+            arrow::ipc::writer::FileWriter::try_new(file, batch.schema().as_ref()).unwrap();
+        writer.write(&batch).unwrap();
+        writer.finish().unwrap();
+
+        let expected = SheetData {
+            headers: vec!["id".into(), "name".into(), "flag".into()],
+            rows: vec![
+                vec![Some("1".into()), Some("a,b".into()), Some("true".into())],
+                vec![None, Some("中文".into()), Some("false".into())],
+            ],
+        };
+        let stem = format!("dbglass-import-{unique}");
+        assert_eq!(
+            SourceKind::Parquet.tables(&parquet_path).unwrap(),
+            vec![stem]
+        );
+        let parquet_sheet = SourceKind::Parquet.read(&parquet_path, "").unwrap();
+        assert_eq!(parquet_sheet.headers, expected.headers);
+        assert_eq!(parquet_sheet.rows, expected.rows);
+        let arrow_sheet = SourceKind::Arrow.read(&arrow_path, "").unwrap();
+        assert_eq!(arrow_sheet.headers, expected.headers);
+        assert_eq!(arrow_sheet.rows, expected.rows);
+
+        std::fs::remove_file(&parquet_path).ok();
+        std::fs::remove_file(&arrow_path).ok();
     }
 }

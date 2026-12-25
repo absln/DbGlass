@@ -1,12 +1,15 @@
 # 更新日志
 
-[English](CHANGELOG.md) | 简体中文
-
 本文件记录 DbGlass 的每个版本变更。格式参考
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 ## [0.1.29] - 2026-12-25
+
+### 新增
+
+- DuckDB：支持打开 `.duckdb` 数据库文件，并将 `.parquet` 文件作为只读视图浏览、查询。
+- 导入导出：与 CSV/Excel/TXT 并列新增 Parquet（`.parquet`）与 Arrow IPC（`.arrow`）格式；列式写入按固定批次刷出并记录列类型，导入时将 Arrow 值格式化为文本后沿用原有字段映射与类型推断流程。
 
 ### 修复
 

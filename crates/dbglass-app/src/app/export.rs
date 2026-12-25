@@ -2115,26 +2115,25 @@ impl AppView {
         let Some(wizard) = self.export_wizard.as_ref() else {
             return div().into_any_element();
         };
-        let options = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_3()
-            .pb_2()
-            .child(export_check_row(
+        // Columnar formats carry their column names in the schema, so a header-row toggle would
+        // have no effect and is hidden for them.
+        let mut options = div().flex().flex_col().gap_1().px_3().pb_2();
+        if !matches!(wizard.format, ExportFormat::Parquet | ExportFormat::Arrow) {
+            options = options.child(export_check_row(
                 "export-opt-header",
                 t!("export.include_header").to_string(),
                 wizard.include_header,
                 theme,
                 cx.listener(|this, _event, _window, cx| this.export_toggle_include_header(cx)),
-            ))
-            .child(export_check_row(
-                "export-opt-continue",
-                t!("export.continue_on_error").to_string(),
-                wizard.continue_on_error,
-                theme,
-                cx.listener(|this, _event, _window, cx| this.export_toggle_continue_on_error(cx)),
             ));
+        }
+        options = options.child(export_check_row(
+            "export-opt-continue",
+            t!("export.continue_on_error").to_string(),
+            wizard.continue_on_error,
+            theme,
+            cx.listener(|this, _event, _window, cx| this.export_toggle_continue_on_error(cx)),
+        ));
 
         let source = wizard
             .tables

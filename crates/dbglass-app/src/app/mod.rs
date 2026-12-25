@@ -1072,17 +1072,26 @@ struct ExportWizard {
 }
 
 /// The source kinds offered by the import wizard's first page: Excel workbooks (one table per
-/// worksheet), and comma/tab delimited text (one table named after the file).
+/// worksheet), comma/tab delimited text, and columnar Parquet/Arrow IPC files (each one table
+/// named after the file).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ImportFormat {
     Excel,
     Csv,
     Text,
+    Parquet,
+    Arrow,
 }
 
 impl ImportFormat {
     /// Every kind, in the order the wizard presents them.
-    const ALL: [ImportFormat; 3] = [ImportFormat::Excel, ImportFormat::Csv, ImportFormat::Text];
+    const ALL: [ImportFormat; 5] = [
+        ImportFormat::Excel,
+        ImportFormat::Csv,
+        ImportFormat::Text,
+        ImportFormat::Parquet,
+        ImportFormat::Arrow,
+    ];
 
     /// The i18n key for the kind's label.
     fn label_key(self) -> &'static str {
@@ -1090,6 +1099,8 @@ impl ImportFormat {
             ImportFormat::Excel => "import.format.xlsx",
             ImportFormat::Csv => "import.format.csv",
             ImportFormat::Text => "import.format.txt",
+            ImportFormat::Parquet => "import.format.parquet",
+            ImportFormat::Arrow => "import.format.arrow",
         }
     }
 
@@ -1099,6 +1110,8 @@ impl ImportFormat {
             ImportFormat::Excel => dbglass_import::SourceKind::Excel,
             ImportFormat::Csv => dbglass_import::SourceKind::Csv,
             ImportFormat::Text => dbglass_import::SourceKind::Text,
+            ImportFormat::Parquet => dbglass_import::SourceKind::Parquet,
+            ImportFormat::Arrow => dbglass_import::SourceKind::Arrow,
         }
     }
 }
@@ -3654,7 +3667,7 @@ impl AppView {
                 let opened = this.update(cx, |view, cx| {
                     view.pending_activate = true;
                     for path in paths {
-                        view.open_sqlite_path(path, cx);
+                        view.open_database_path(path, cx);
                     }
                     cx.notify();
                 });

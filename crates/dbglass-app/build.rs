@@ -55,7 +55,7 @@ BEGIN
       VALUE "OriginalFilename", "DbGlass.exe"
       VALUE "ProductName", "DbGlass"
       VALUE "ProductVersion", "{version}"
-      VALUE "LegalCopyright", "Copyright (C) 2026 DbGlass contributors. Apache-2.0."
+      VALUE "LegalCopyright", "Copyright (C) 2026 DbGlass contributors. MIT."
     END
   END
   BLOCK "VarFileInfo"

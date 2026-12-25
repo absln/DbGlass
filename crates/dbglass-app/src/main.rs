@@ -128,7 +128,7 @@ fn main() {
                 if !startup_paths.is_empty() {
                     view.update(cx, |app, cx| {
                         for path in startup_paths {
-                            app.open_sqlite_path(path, cx);
+                            app.open_database_path(path, cx);
                         }
                     });
                 }
@@ -250,6 +250,7 @@ fn builtin_registry() -> DriverRegistry {
         .with(Arc::new(dbglass_mysql::MysqlDriver::new()))
         .with(Arc::new(dbglass_mysql::MariaDbDriver::new()))
         .with(Arc::new(dbglass_sqlite::SqliteDriver::new()))
+        .with(Arc::new(dbglass_duckdb::DuckDbDriver::new()))
         .with(Arc::new(dbglass_sqlserver::SqlServerDriver::new()))
         .with(Arc::new(dbglass_postgresql::PostgresDriver::new()))
         .with(Arc::new(dbglass_oracle::OracleDriver::new()))

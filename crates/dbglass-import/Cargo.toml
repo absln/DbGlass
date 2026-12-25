@@ -9,9 +9,11 @@ authors.workspace = true
 
 [dependencies]
 dbglass-core.workspace = true
+arrow.workspace = true
 calamine.workspace = true
 chrono.workspace = true
 encoding_rs.workspace = true
+parquet.workspace = true
 thiserror.workspace = true
 
 [lints]

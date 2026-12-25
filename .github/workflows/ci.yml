@@ -19,7 +19,7 @@ env:
   APP: DbGlass
   EXE: target/release/DbGlass.exe
   MIN_MB: '10'
-  LINUX_PKGS: '-p dbglass-core -p dbglass-cli -p dbglass-postgresql -p dbglass-mysql -p dbglass-sqlite -p dbglass-redis -p dbglass-mongodb -p dbglass-sqlserver -p dbglass-clickhouse -p dbglass-export -p dbglass-import -p dbglass-backup -p dbglass-config -p dbglass-tunnel'
+  LINUX_PKGS: '-p dbglass-core -p dbglass-cli -p dbglass-postgresql -p dbglass-mysql -p dbglass-sqlite -p dbglass-duckdb -p dbglass-redis -p dbglass-mongodb -p dbglass-sqlserver -p dbglass-clickhouse -p dbglass-export -p dbglass-import -p dbglass-backup -p dbglass-config -p dbglass-tunnel'
   # ==========================
 
 jobs:

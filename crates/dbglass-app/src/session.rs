@@ -1267,9 +1267,10 @@ pub(crate) fn display_table_path(dialect: DriverDialect, database: &str, table: 
                 format!("{database}.{table}")
             }
         }
-        DriverDialect::Sqlite | DriverDialect::Postgres | DriverDialect::Oracle => {
-            table.to_string()
-        }
+        DriverDialect::Sqlite
+        | DriverDialect::DuckDb
+        | DriverDialect::Postgres
+        | DriverDialect::Oracle => table.to_string(),
     }
 }
 
@@ -1289,7 +1290,7 @@ fn display_table_reference(dialect: DriverDialect, database: &str, table: &str) 
                 )
             }
         }
-        DriverDialect::Sqlite => dialect.quote_identifier(table),
+        DriverDialect::Sqlite | DriverDialect::DuckDb => dialect.quote_identifier(table),
         DriverDialect::SqlServer => {
             if database.is_empty() {
                 dialect.quote_table_name(table)

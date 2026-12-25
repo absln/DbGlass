@@ -1,9 +1,10 @@
-//! Table-data export writers for DbGlass: `.xlsx`, `.csv`, `.sql` and `.txt`.
+//! Table-data export writers for DbGlass: `.xlsx`, `.csv`, `.sql`, `.txt`, `.parquet` and `.arrow`.
 //!
 //! The app decodes table rows into engine-agnostic [`CellValue`]s through
 //! [`dbglass_core::Connection`] and feeds them in pages, so memory stays bounded for every
 //! format except `.xlsx` (rust_xlsxwriter has no streaming writer and buffers the workbook).
-//! CSV, SQL and text stream straight through a [`BufWriter`].
+//! CSV, SQL and text stream straight through a [`BufWriter`]; Parquet and Arrow IPC flush
+//! fixed-size columnar batches.
 //!
 //! Formatting lives here rather than in the UI so a new output format is a change to one crate.
 //! The SQL writer is parameterised by [`SqlDialect`] because identifier quoting and string
@@ -15,6 +16,9 @@ use std::path::{Path, PathBuf};
 
 use dbglass_core::CellValue;
 use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError};
+
+mod columnar;
+use columnar::ColumnarSink;
 
 /// Cell strings Excel accepts; longer ones would make `write_string` fail.
 const XLSX_MAX_CELL_CHARS: usize = 32_767;
@@ -30,6 +34,12 @@ pub enum ExportError {
 
     #[error("spreadsheet error: {0}")]
     Xlsx(#[from] XlsxError),
+
+    #[error("Arrow error: {0}")]
+    Arrow(#[from] arrow::error::ArrowError),
+
+    #[error("Parquet error: {0}")]
+    Parquet(#[from] parquet::errors::ParquetError),
 }
 
 pub type Result<T> = std::result::Result<T, ExportError>;
@@ -41,15 +51,19 @@ pub enum ExportFormat {
     Csv,
     Sql,
     Txt,
+    Parquet,
+    Arrow,
 }
 
 impl ExportFormat {
     /// Every format, in the order P1 presents them.
-    pub const ALL: [ExportFormat; 4] = [
+    pub const ALL: [ExportFormat; 6] = [
         ExportFormat::Xlsx,
         ExportFormat::Csv,
         ExportFormat::Sql,
         ExportFormat::Txt,
+        ExportFormat::Parquet,
+        ExportFormat::Arrow,
     ];
 
     /// The file extension, without the dot.
@@ -59,6 +73,8 @@ impl ExportFormat {
             ExportFormat::Csv => "csv",
             ExportFormat::Sql => "sql",
             ExportFormat::Txt => "txt",
+            ExportFormat::Parquet => "parquet",
+            ExportFormat::Arrow => "arrow",
         }
     }
 
@@ -69,6 +85,8 @@ impl ExportFormat {
             ExportFormat::Csv => "export.format.csv",
             ExportFormat::Sql => "export.format.sql",
             ExportFormat::Txt => "export.format.txt",
+            ExportFormat::Parquet => "export.format.parquet",
+            ExportFormat::Arrow => "export.format.arrow",
         }
     }
 }
@@ -76,7 +94,8 @@ impl ExportFormat {
 /// The per-run options gathered on the wizard's options page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportOptions {
-    /// Whether the header row (CSV/TXT/XLSX) or column list (SQL) is included.
+    /// Whether the header row (CSV/TXT/XLSX) or column list (SQL) is included. Columnar formats
+    /// always store column names in their schema and ignore this flag.
     pub include_header: bool,
 }
 
@@ -319,6 +338,8 @@ enum Inner {
     Csv(TextSink),
     Txt(TextSink),
     Sql(SqlSink),
+    Parquet(ColumnarSink),
+    Arrow(ColumnarSink),
 }
 
 impl TableWriter {
@@ -361,6 +382,12 @@ impl TableWriter {
                 options.include_header,
                 dialect,
             )?),
+            ExportFormat::Parquet => {
+                Inner::Parquet(ColumnarSink::create(path, columns, column_types, format)?)
+            }
+            ExportFormat::Arrow => {
+                Inner::Arrow(ColumnarSink::create(path, columns, column_types, format)?)
+            }
         };
         Ok(Self { inner })
     }
@@ -372,6 +399,7 @@ impl TableWriter {
             Inner::Csv(sink) => sink.write_rows(rows),
             Inner::Txt(sink) => sink.write_rows(rows),
             Inner::Sql(sink) => sink.write_rows(rows),
+            Inner::Parquet(sink) | Inner::Arrow(sink) => sink.write_rows(rows),
         }
     }
 
@@ -382,6 +410,7 @@ impl TableWriter {
             Inner::Csv(sink) => sink.finish(),
             Inner::Txt(sink) => sink.finish(),
             Inner::Sql(sink) => sink.finish(),
+            Inner::Parquet(sink) | Inner::Arrow(sink) => sink.finish(),
         }
     }
 }
@@ -994,5 +1023,108 @@ mod tests {
     fn default_paths_are_sanitized() {
         let path = default_output_path("C:\\out", "a/b", ExportFormat::Csv);
         assert!(path.ends_with("a_b.csv"));
+        assert!(
+            default_output_path("C:\\out", "a/b", ExportFormat::Parquet).ends_with("a_b.parquet")
+        );
+        assert!(default_output_path("C:\\out", "a/b", ExportFormat::Arrow).ends_with("a_b.arrow"));
+    }
+
+    #[test]
+    fn parquet_and_arrow_write_typed_columns() {
+        use arrow::array::Array;
+        use std::fs::File;
+
+        let names = vec!["id".to_string(), "name".to_string(), "price".to_string()];
+        let types = vec![
+            "bigint".to_string(),
+            "varchar".to_string(),
+            "decimal".to_string(),
+        ];
+        let data = vec![
+            vec![
+                CellValue::Int(1),
+                CellValue::Text("a,b".to_string()),
+                CellValue::Text("12.50".to_string()),
+            ],
+            vec![
+                CellValue::Null,
+                CellValue::Text("中文".to_string()),
+                CellValue::Text("3.25".to_string()),
+            ],
+        ];
+
+        for format in [ExportFormat::Parquet, ExportFormat::Arrow] {
+            let path = temp_file(format.extension());
+            let mut writer = TableWriter::create(
+                &path,
+                "orders",
+                &names,
+                &types,
+                format,
+                ExportOptions::default(),
+                SqlDialect::MySql,
+            )
+            .unwrap();
+            writer.write_rows(&data).unwrap();
+            writer.finish().unwrap();
+
+            let batch = match format {
+                ExportFormat::Parquet => {
+                    let builder =
+                        parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(
+                            File::open(&path).unwrap(),
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        builder
+                            .schema()
+                            .fields()
+                            .iter()
+                            .map(|f| f.name())
+                            .collect::<Vec<_>>(),
+                        vec!["id", "name", "price"]
+                    );
+                    builder.build().unwrap().next().unwrap().unwrap()
+                }
+                _ => {
+                    let mut reader =
+                        arrow::ipc::reader::FileReader::try_new(File::open(&path).unwrap(), None)
+                            .unwrap();
+                    let batch = reader.next().unwrap().unwrap();
+                    assert_eq!(
+                        batch
+                            .schema()
+                            .fields()
+                            .iter()
+                            .map(|f| f.name())
+                            .collect::<Vec<_>>(),
+                        vec!["id", "name", "price"]
+                    );
+                    batch
+                }
+            };
+            assert_eq!(batch.num_rows(), 2);
+            let ids = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<arrow::array::Int64Array>()
+                .unwrap();
+            assert_eq!(ids.value(0), 1);
+            assert!(ids.is_null(1));
+            let names = batch
+                .column(1)
+                .as_any()
+                .downcast_ref::<arrow::array::StringArray>()
+                .unwrap();
+            assert_eq!(names.value(0), "a,b");
+            assert_eq!(names.value(1), "中文");
+            let prices = batch
+                .column(2)
+                .as_any()
+                .downcast_ref::<arrow::array::StringArray>()
+                .unwrap();
+            assert_eq!(prices.value(0), "12.50");
+            std::fs::remove_file(&path).ok();
+        }
     }
 }

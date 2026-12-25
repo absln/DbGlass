@@ -9,6 +9,9 @@ authors.workspace = true
 
 [dependencies]
 dbglass-core.workspace = true
+arrow.workspace = true
+chrono.workspace = true
+parquet.workspace = true
 rust_xlsxwriter.workspace = true
 thiserror.workspace = true
 

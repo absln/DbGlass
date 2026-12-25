@@ -227,9 +227,9 @@ fn map_column(column: &ColumnDef, source: DriverDialect, target: DriverDialect) 
                 mapped.auto_increment =
                     column.primary_key && mapped.data_type.eq_ignore_ascii_case("integer");
             }
-            // ClickHouse has no identity columns (its defaults/mutations are not auto-increment).
-            DriverDialect::ClickHouse => {}
-            DriverDialect::Generic => {}
+            // ClickHouse and DuckDB have no identity columns (DuckDB uses `GENERATED ALWAYS AS
+            // IDENTITY`, which is not modelled as auto_increment here).
+            DriverDialect::ClickHouse | DriverDialect::DuckDb | DriverDialect::Generic => {}
         }
     }
 
@@ -276,7 +276,7 @@ fn map_default(column: &ColumnDef, target: DriverDialect) -> String {
                     "CURRENT_TIMESTAMP".to_string()
                 }
             }
-            DriverDialect::Postgres => {
+            DriverDialect::Postgres | DriverDialect::DuckDb => {
                 if lower.starts_with("current_date") || lower == "curdate()" {
                     "CURRENT_DATE".to_string()
                 } else if lower.starts_with("current_time") || lower == "curtime()" {
@@ -337,7 +337,7 @@ fn render(logical: &LogicalType, target: DriverDialect, column: &mut ColumnDef) 
         DriverDialect::Oracle => render_oracle(logical, column),
         DriverDialect::ClickHouse => render_clickhouse(logical, column),
         DriverDialect::Sqlite => render_sqlite(logical, column),
-        DriverDialect::Generic => render_postgres(logical, column),
+        DriverDialect::DuckDb | DriverDialect::Generic => render_postgres(logical, column),
     }
 }
 

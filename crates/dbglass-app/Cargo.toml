@@ -18,6 +18,7 @@ dbglass-export.workspace = true
 dbglass-import.workspace = true
 dbglass-mysql.workspace = true
 dbglass-sqlite.workspace = true
+dbglass-duckdb.workspace = true
 dbglass-sqlserver.workspace = true
 dbglass-postgresql.workspace = true
 dbglass-oracle.workspace = true

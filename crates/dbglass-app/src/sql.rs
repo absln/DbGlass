@@ -12,7 +12,7 @@ use dbglass_core::{DriverDialect, RoutineKind};
 pub fn sqlparser_dialect(dialect: DriverDialect) -> Box<dyn Dialect> {
     match dialect {
         DriverDialect::Mysql => Box::new(MySqlDialect {}),
-        DriverDialect::Postgres => Box::new(PostgreSqlDialect {}),
+        DriverDialect::Postgres | DriverDialect::DuckDb => Box::new(PostgreSqlDialect {}),
         DriverDialect::Oracle => Box::new(OracleDialect {}),
         DriverDialect::SqlServer
         | DriverDialect::Sqlite

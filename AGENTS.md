@@ -16,13 +16,17 @@ not a later refactor.
   archive is rejected outright (`FORMAT_VERSION` is the only version read or written) rather than
   misread — no compatibility path is kept.
 
-- `crates/dbglass-export` — table-data export writers: `.xlsx` (rust_xlsxwriter), `.csv`, `.sql`
-  and `.txt`. Engine-agnostic formatting fed by decoded `CellValue` rows.
+- `crates/dbglass-export` — table-data export writers: `.xlsx` (rust_xlsxwriter), `.csv`, `.sql`,
+  `.txt`, and the columnar `.parquet` / `.arrow` (Arrow IPC) formats (`columnar.rs` buffers rows
+  into fixed-size `RecordBatch`es and writes with `parquet::arrow::ArrowWriter` /
+  `arrow::ipc::writer::FileWriter`). Engine-agnostic formatting fed by decoded `CellValue` rows;
+  CSV/TXT stay untouched alongside the new formats.
 - `crates/dbglass-import` — source-file readers for the Import Wizard: Excel workbooks
-  (`.xlsx`/`.xls`/`.xlsm`/`.xlsb`/`.ods`) via `calamine`, and `.csv`/`.txt` with an RFC 4180
+  (`.xlsx`/`.xls`/`.xlsm`/`.xlsb`/`.ods`) via `calamine`, `.csv`/`.txt` with an RFC 4180
   parser (`encoding_rs` GB18030 fallback; TXT auto-detects its field delimiter among
-  tab/comma/semicolon/pipe), plus the source-column type inference used when the wizard creates a
-  table.
+  tab/comma/semicolon/pipe), and `.parquet`/`.arrow` read through `arrow`/`parquet` and rendered
+  with Arrow's `ArrayFormatter`, plus the source-column type inference used when the wizard
+  creates a table.
 - `crates/dbglass-mysql` — the MySQL-protocol drivers; implements the core traits with sqlx.
   It serves both **MySQL** and **MariaDB** (`MysqlDriver` / `MariaDbDriver`) because they share the
   wire protocol and almost all catalog/DDL syntax; `engine.rs`'s `Engine` carries the few dialect
@@ -976,7 +980,7 @@ shadcn chrome described above. Implemented today:
    shared confirm dialog. They persist in the config dir's `queries.json` (`SavedQuery`, keyed by
    connection profile id + database name).
 8. Table export wizard: with a table selected, **Export Wizard** (object toolbar / table context
-   menu) opens a separate OS window walking four pages — P1 format (`.xlsx`/`.csv`/`.sql`/`.txt`),
+   menu) opens a separate OS window walking four pages — P1 format (`.xlsx`/`.csv`/`.sql`/`.txt`/`.parquet`/`.arrow`),
    P2 tables + output paths (native folder/file dialogs via `rfd`, defaulting to the desktop),
    P3 exported columns per selected table (source-table dropdown when several are chosen, all
    fields by default), and P4 options + run (include column titles, continue on error) with a
@@ -987,8 +991,9 @@ shadcn chrome described above. Implemented today:
    the same wizard, as an in-memory snapshot instead of `fetch_page`.
 9. Import wizard: **Import Wizard** (object toolbar / table context menu, when a database is
    open) opens a separate OS window walking four pages — P1 import type (`Excel File`, `CSV File`,
-   `Text File`), P2 the merged source page (a native file dialog picks the workbook or delimited
-   file; each worksheet — or the single file-named table for CSV/TXT — becomes a row with an
+   `Text File`, `Parquet File`, `Arrow IPC File`), P2 the merged source page (a native file dialog
+   picks the workbook, delimited or columnar file; each worksheet — or the single file-named table
+   for CSV/TXT/Parquet/Arrow — becomes a row with an
    editable destination table and a **Create Table** check box), P3 field mapping (a destination
    dropdown per source column, auto-matched by normalised header name), and P4 run/log. A source
    table whose name matches an existing table targets it; otherwise the name becomes the table name
@@ -1669,8 +1674,8 @@ make more engines cheap later — do not build those features early.
   chosen ones, so the writer's header and the row values stay aligned. A table with no primary key
   exports in the engine's natural order.
 - The import wizard is likewise a real window (`ImportWindow` observing `AppView`). It reads the
-  workbook on tokio's blocking pool through `Runtime::spawn_blocking` — `calamine` is synchronous
-  and must not run on gpui's event thread. It opens the workbook once per read (`sheet_names`, then
+  workbook on tokio's blocking pool through `Runtime::spawn_blocking` — `calamine`, `parquet` and
+  the Arrow IPC reader are synchronous and must not run on gpui's event thread. It opens the workbook once per read (`sheet_names`, then
   `read_sheet` per sheet), and the whole sheet (header + rows) is held in `ImportSheetFields` so a
   freshly created table can infer its column types. Keep new source formats inside
   `dbglass-import`; the app only sees `SheetData`/`infer_columns`.

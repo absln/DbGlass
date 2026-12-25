@@ -2003,11 +2003,14 @@ impl AppView {
         .detach();
     }
 
-    /// Open the native file picker for a file-based engine's database (the SQLite file).
+    /// Open the native file picker for a file-based engine's database (SQLite or DuckDB/Parquet).
     fn browse_database_file(&mut self, cx: &mut Context<'_, Self>) {
         let title = t!("form.database_file").to_string();
+        let (filter_name, extensions) = super::file_drop::file_picker_filter(
+            self.form.as_ref().map(|f| f.driver.as_str()).unwrap_or(""),
+        );
         cx.spawn(async move |this, cx| {
-            let Some(handle) = open_dialog(title, "SQLite", super::file_drop::SQLITE_EXTENSIONS)
+            let Some(handle) = open_dialog(title, filter_name, extensions)
                 .pick_file()
                 .await
             else {

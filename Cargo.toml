@@ -7,6 +7,7 @@ members = [
     "crates/dbglass-import",
     "crates/dbglass-mysql",
     "crates/dbglass-sqlite",
+    "crates/dbglass-duckdb",
     "crates/dbglass-sqlserver",
     "crates/dbglass-postgresql",
     "crates/dbglass-oracle",
@@ -37,6 +38,7 @@ dbglass-export = { path = "crates/dbglass-export" }
 dbglass-import = { path = "crates/dbglass-import" }
 dbglass-mysql = { path = "crates/dbglass-mysql" }
 dbglass-sqlite = { path = "crates/dbglass-sqlite" }
+dbglass-duckdb = { path = "crates/dbglass-duckdb" }
 dbglass-sqlserver = { path = "crates/dbglass-sqlserver" }
 dbglass-postgresql = { path = "crates/dbglass-postgresql" }
 dbglass-oracle = { path = "crates/dbglass-oracle" }
@@ -135,6 +137,11 @@ sqlparser = "0.62"
 sqlformat = "0.5"
 rust_xlsxwriter = { version = "0.99", default-features = false }
 calamine = { version = "0.36", default-features = false, features = ["dates"] }
+# Parquet / Arrow IPC: columnar formats offered alongside Excel/CSV/TXT in the import and export
+# wizards. Version matches the Arrow 58.4.2 already pulled in by `duckdb`, so no duplicate arrow
+# crates enter the tree. The default parquet features cover Snappy/Gzip/Brotli/LZ4/Zstd files.
+arrow = { version = "58.4.2", default-features = false, features = ["ipc"] }
+parquet = "58.4.2"
 encoding_rs = "0.8"
 dtparse = "2"
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
