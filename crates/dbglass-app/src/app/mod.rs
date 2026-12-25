@@ -6442,14 +6442,15 @@ mod tests {
         let english = keys(&english);
         // The app ships two languages; every other locale file has been retired, so this is the
         // complete set the parity check has to cover.
-        for name in ["zh-CN.yml"] {
-            let text = std::fs::read_to_string(dir.join(name)).expect("locale file is readable");
-            let locale = keys(&text);
-            let missing: Vec<_> = english.difference(&locale).collect();
-            let extra: Vec<_> = locale.difference(&english).collect();
-            assert!(missing.is_empty(), "{name} is missing keys: {missing:?}");
-            assert!(extra.is_empty(), "{name} has keys not in en.yml: {extra:?}");
-        }
+        let text = std::fs::read_to_string(dir.join("zh-CN.yml")).expect("locale file is readable");
+        let locale = keys(&text);
+        let missing: Vec<_> = english.difference(&locale).collect();
+        let extra: Vec<_> = locale.difference(&english).collect();
+        assert!(missing.is_empty(), "zh-CN.yml is missing keys: {missing:?}");
+        assert!(
+            extra.is_empty(),
+            "zh-CN.yml has keys not in en.yml: {extra:?}"
+        );
     }
 
     #[test]
