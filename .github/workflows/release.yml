@@ -15,9 +15,11 @@
 # from `packaging/macos/`) on macOS — a raw Mach-O has no `CFBundleIconFile`, so Finder and the Dock
 # would only ever draw the generic executable icon.
 #
-# Both macOS archives are built on the arm64 runner (macOS 15); `macos-x64` cross-compiles
-# `x86_64-apple-darwin` there because GitHub retired its Intel `macos-13` image, and the successor
-# `macos-15-intel` is itself scheduled to disappear after August 2027. `MACOSX_DEPLOYMENT_TARGET`
+# `macos-arm64` builds on the arm64 runner (macOS 15); `macos-x64` builds on the Intel runner
+# (`macos-15-intel`). It used to cross-compile `x86_64-apple-darwin` from the arm64 runner — that
+# `cargo build` fails within a minute (exit 101, v0.1.28 shipped without the package), while the same
+# target builds natively on `macos-15-intel`; GitHub retired the old Intel `macos-13` image and the
+# successor is supported until August 2027. `MACOSX_DEPLOYMENT_TARGET`
 # pins the minimum OS to macOS 12 (Monterey) — without it cc-rs stamps every C dependency with the
 # runner's SDK version, which would raise the whole binary's floor.
 #
@@ -114,9 +116,9 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             platform: macos-arm64
-          # Cross-compiled from the same arm64 runner; see the header note. The x86_64 std is
-          # installed by the `Install Rust` step.
-          - os: macos-15
+          # Native Intel runner: cross-compiling this target on the arm64 runner fails (see the
+          # header note).
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             platform: macos-x64
           - os: ubuntu-22.04

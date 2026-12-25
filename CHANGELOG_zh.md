@@ -6,6 +6,13 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.29] - 2026-12-25
+
+### 修复
+
+- 发布：补齐 macOS x64 安装包（改在 Intel 构建机上原生编译，此前交叉编译失败导致该包缺失）。
+- 更新源：CNB 镜像恢复同步，从 CNB 检查更新的用户能收到新版本。
+
 ## [0.1.28] - 2026-12-22
 
 ### 新增
