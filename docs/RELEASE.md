@@ -63,11 +63,17 @@ pwsh -File .\scripts\release.ps1 -Platform linux-arm64   -Archive tar.gz
 
 | 仓库 | 平台 |
 | --- | --- |
-| DbGlass | windows-x64、windows-arm64、linux-x64、linux-arm64（UPX + CNB 镜像） |
+| DbGlass | windows-x64、windows-arm64、linux-x64、linux-arm64、macos-x64、macos-arm64（后两个包由 `macos-15` 上的两条腿出，x64 交叉编译；UPX + CNB 镜像） |
 | FastCompare | windows-x64、windows-arm64、linux-x64、linux-arm64（Linux 腿需 apt 装 GTK/Wayland/X11，见 `release.yml`） |
 | MarkDocs | win64、win64-arm64、linux-x64、linux-arm64（资产名仍沿用历史串 `win64`，`win64-arm64` 靠「平台串后紧跟扩展名」与 x64 区分） |
 
 加一条平台 = 矩阵里加一行 + 在那个 runner 上装好系统依赖，脚本不用改。
+
+两条 macOS 腿（`aarch64-apple-darwin` / `x86_64-apple-darwin`）都跑在 `macos-15` 上，本账户同一时刻
+只给一台 macOS runner，并排排队时后到的那条排满 15 分钟会被置 `cancelled`。矩阵里用不了 `needs:`，
+所以 `build` 作业带了一个 `concurrency` 组：两条 mac 腿共用一个组名（非 mac 腿各用各的 target），
+同组最多一个在跑、一个在等。另外 `release` 作业最后一步会核六平台包是否齐全——发布照旧（某一腿失败
+不影响用户下到别平台的包），但缺包会把 run 标红，不再「少一个平台却全绿」（v0.1.28 就少了 macos-x64）。
 
 Linux 包用 `.tar.gz`（不装 zip 也能解），Windows 包用 `.zip`；客户端按 `PLATFORM` 常量认领自己那一份。
 Linux 上替换自身的权限（`chmod +x`、原子改名）尚未实机验证，首次发 Linux 版时需人工装一次确认。

@@ -94,6 +94,13 @@ jobs:
     name: Build ${{ matrix.target }}
     needs: fetch-upx
     runs-on: ${{ matrix.os }}
+    # 两条 macOS 腿必须串行（2026-12 实测）：本账户同一时刻只给一台 macOS runner，两条并排
+    # 排队时后到的那条会排满 15 分钟被 GitHub 置 cancelled。矩阵里用不了 `needs:`，就把两条
+    # mac 腿塞进同一个 concurrency 组（非 mac 腿各用各的 target 当组名，互不影响）：
+    # 同组最多一个在跑、一个在等，先后拿机器。
+    concurrency:
+      group: ${{ contains(matrix.target, '-apple-darwin') && 'macos-runner' || matrix.target }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -364,6 +371,31 @@ jobs:
             git commit -m "chore: update latest-gitee.json for ${GITHUB_REF_NAME}"
             git push origin "HEAD:${{ github.event.repository.default_branch }}"
           fi
+
+      # 六平台必须一个不少。上面的 `!cancelled()` 是有意的：某一腿失败也照发，用户至少能下到
+      # 有的那些；但那样「缺一个包却全绿」会静默过关（v0.1.28 就少了 macos-x64，release 仍然
+      # success）。发布照旧，这一条只把 run 标红，缺失的包名与原因直接写在注解里。
+      - name: Assert every platform archive is present
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          missing=0
+          for name in \
+            "DbGlass-${ver}-windows-x64.zip" \
+            "DbGlass-${ver}-windows-arm64.zip" \
+            "DbGlass-${ver}-linux-x64.tar.gz" \
+            "DbGlass-${ver}-linux-arm64.tar.gz" \
+            "DbGlass-${ver}-macos-x64.tar.gz" \
+            "DbGlass-${ver}-macos-arm64.tar.gz"
+          do
+            if [ -f "dist/$name" ]; then
+              echo "ok   $name"
+            else
+              echo "::error title=missing asset::$name 没产出（这个平台那条腿失败了）"
+              missing=1
+            fi
+          done
+          exit "$missing"
 
   # Mirror the release (and the Git branches/tags) to CNB, which is the update source for users who
   # cannot reach GitHub reliably. A failure here leaves the CNB mirror behind but never unpublishes
