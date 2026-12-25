@@ -144,8 +144,8 @@ fn manifest_urls(source: UpdateSource) -> [&'static str; 2] {
 `fetch_repo_file(file, source)` 改为读取普通文件而不是 `api.github.com`，回退顺序相同
 （contents API 保留为最后手段）：
 
-- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG_zh.md`（`Sync to CNB` 会镜像
-  分支，因此无需额外的发布资源）。
+- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG_zh.md`（CNB 侧仓库由 CNB
+  自己的构建流程同步，无需额外的发布资源）。
 - GitHub：`https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md`。
 
 `changelog::version_notes(version, language, fetch)` 保持不变，只替换读取器。这去掉了第二次
@@ -209,60 +209,23 @@ REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况�
 
 语言包键名（三个文件：`en.yml`、`zh-CN.yml`、`ru.yml`）：`about.update_source`。
 
-### 3.6 CI：生成清单并镜像到 CNB
-
-已在本仓库实现：
+### 3.6 CI：生成清单
 
 - `tools/release/make-manifest.mjs` —— 从资源目录写出 schema-1 清单（每个归档包计算 sha256，
-  通过 `--base-url` 生成 GitHub 或 CNB 的 URL）。仅依赖 Node，无需额外 action。
+  通过 `--base-url` 生成下载 URL）。仅依赖 Node，无需额外 action。
 - `.github/workflows/release.yml` —— `release` job 把它生成到 `dist/latest.json`，是六个归档包之外
   **唯一**的额外资源（更新日志仍留在仓库中，因此发布页保持为下载列表）；随后
   `softprops/action-gh-release` 照旧上传 `dist/*`。
-- `.github/workflows/sync-cnb.yml` —— 一个可复用工作流（也可用标签 `workflow_dispatch`）负责镜像：
-  1. 镜像分支和标签（用带 token 的 URL 执行 `git push cnb`，分支先取到
-     `refs/mirror/branches/*`，这样即便在游离标签检出状态下也能推送它们）；
-  2. 用 `gh release download "$TAG"` 取回确切已发布的资源，再把三份更新日志复制进上传目录——
-     这些是仅为 CNB 保留的资源，供早于原始文件读取器的构建（0.1.19 及更早）使用，其 CNB 来源会在
-     发布的下载前缀下查找 `CHANGELOG*.md`；GitHub 发布从不携带它们；
-  3. 用 `--base-url https://cnb.cool/absln/dbglass/-/releases/download/<tag>/` 重新生成清单
-     （摘要不变）；
-  4. `node .github/scripts/sync-cnb-release.mjs` 以 `make_latest: "true"` 创建/更新 CNB 发布并上传
-     所有资源——`latest.json` **最后**上传，这样 `latest` 别名绝不会指向一个清单所引用文件仍在上传中的发布；
-  5. `curl` 镜像后的 `latest.json`，打印其版本号和资源数量。
-- `.github/workflows/release.yml` 的 `mirror-cnb` job（`needs: release`）为推送的标签调用该工作流。
-  GitHub 的 `continue-on-error` **不支持用在 `uses:` job 上**，因此镜像失败会让该 job 变红，而 GitHub
-  发布仍已发布；可在 Actions 页用该标签重跑 `Sync to CNB` 修复。
-
-脚本使用的 CNB Open API 调用（均已对照 `https://api.cnb.cool/swagger.json` 核实）：
-
-| 步骤 | 请求 |
-| --- | --- |
-| 查找发布 | `GET /{repo}/-/releases/tags/{tag}` |
-| 创建发布 | `POST /{repo}/-/releases` `{tag_name,name,body,prerelease,make_latest:"true"}` |
-| 更新发布 | `PATCH /{repo}/-/releases/{id}` |
-| 上传槽位 | `POST /{repo}/-/releases/{id}/asset-upload-url` `{asset_name,size,overwrite}` → `{upload_url,verify_url}` |
-| 上传字节 | `PUT <upload_url>`（`application/octet-stream`） |
-| 确认 | `POST <verify_url>` |
-| 清理过期 | `DELETE /{repo}/-/releases/{id}/assets/{asset_id}` |
-
-请求头：`Accept: application/vnd.cnb.api+json`、`Authorization: Bearer ${CNB_TOKEN}`。
-
-仓库所需的一次性配置（由维护者完成）：
-
-- cnb.cool 上的公开仓库 `absln/dbglass`（已创建），
-- 一个 CNB 访问令牌：个人设置 → 访问令牌（`https://cnb.cool/profile/token`）→ 添加访问令牌，
-  具备本仓库的写权限（代码仓库读写，同时覆盖发布）→ 存入 GitHub secret `CNB_TOKEN`，
-- 可选仓库变量 `CNB_REPOSITORY`（默认 `absln/dbglass`）。
-
-为已有发布补做镜像（或重试失败的镜像）：Actions → **Sync to CNB** → Run workflow 并填入标签，
-例如 `v0.1.18`。Git 登录用户名为 `cnb`、密码为该令牌；同一令牌也是 Open API 的 `Bearer` 值。
+- CNB 侧**不再由 GitHub 推送**：分支与标签只推到 GitHub，镜像仓库 `cnb.cool/absln/dbglass`
+  的同步与出包交给 CNB 自己的构建/部署流程（<https://docs.cnb.cool/en/build/deploy.html>）。
+  GitHub 的 release 始终是权威版本；CNB 那份清单落后时，客户端会退回 GitHub 清单。
 
 ## 4. 边界情况与应对措施
 
 | 风险 | 应对措施 |
 | --- | --- |
 | CNB 的 `latest` 别名落后于 GitHub | 发布以 `make_latest: "true"` 创建；每发布的清单按版本区分，选择 GitHub（或其回退）总能看到更新 |
-| 镜像上传到一半失败 | job 最后上传 `latest.json`；客户端回退到 GitHub 清单，它始终拥有全部资源 |
+| 镜像上传到一半失败 | CNB 侧不再由 GitHub 推送；客户端回退到 GitHub 清单，它始终拥有全部资源 |
 | CNB 不可用 / 在中国大陆之外被墙 | 先尝试所选来源，一次短超时后再尝试另一个，因此 GitHub 仍能响应 |
 | 旧发布缺少清单 | 最终回退到当前的 `github` 后端（会被限流，但仅此一种情况） |
 | 检查/安装版本漂移（两步之间发布了新版本） | 安装时把 `status.version()` 与检查时存下的版本比较，不一致则报告 |
@@ -281,24 +244,19 @@ REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况�
   `DbGlass-<version>-<PLATFORM>.*` 资源。
 - 手工测试：关于 → 检查更新，把 `https_proxy` 指向某个来源的失效端点，确认另一个来源仍能响应；
   分别从两个来源各安装一次；macOS 的 bundle 与裸安装都保持完好。
-- CI：用已有标签 `workflow_dispatch` 触发镜像 job，然后 `curl` 稳定的 CNB
-  `latest.json`、镜像后的 `CHANGELOG_zh.md` 原始文件和一个归档包；核对 `Content-Length` 与摘要。
+- CI：`release.yml` 出包后 `curl` 本次发布的 `latest.json` 与一个归档包，核对 `Content-Length` 与摘要；
+  CNB 那份清单由 CNB 自己的构建流程产出，同样抽查一次。
 - 合入前执行 `cargo fmt --all`、`cargo build`、`cargo test --workspace`、
   `cargo clippy --workspace --all-targets -- -D warnings`（依 AGENTS.md）。
 
 ## 6. 上线步骤
 
-1. 仓库已存在于 `https://cnb.cool/absln/dbglass`；创建访问令牌
-   （`https://cnb.cool/profile/token`）并添加为 GitHub secret `CNB_TOKEN`
-   （Settings → Secrets and variables → Actions → New repository secret）。
-2. 应用与 CI 改动已就位；其后的首个发布会写出 `latest.json` 并自动镜像到 CNB
+1. cnb.cool 上的公开仓库 `absln/dbglass` 已存在，镜像与出包交给 CNB 自己的构建/部署流程；
+   GitHub 侧只推代码与 tag，不再需要 CNB 访问令牌。
+2. 每次发版由 `git tag -a vX.Y.Z` + `git push origin vX.Y.Z` 触发 `release.yml` 出六平台包与清单
    （版本号由维护者决定；两份更新日志在同一次提交中写入各自章节）。
-3. 在首个清单发布出现之前，手工为当前发布补做：Actions → **Sync to CNB** → Run workflow 填
-   `v0.1.18`（这会镜像分支、标签和 0.1.18 归档包，并为它生成清单）。早于清单代码的构建仍使用
-   REST API，因此在更新一次之前不受镜像影响。
-4. 在 issue #61 中回复 CNB 下载链接，并说明下一个版本不再访问 GitHub REST API。
+3. 在 issue #61 中回复 CNB 下载链接，并说明下一个版本不再访问 GitHub REST API。
 5. 后续（不在本次改动内）：新增 AtomGit/Gitee 作为额外的 `UpdateSource` 取值（抽象本身与来源无关）、
    beta/预发布通道，以及用于测试的可选 `DBGLASS_UPDATE_SOURCE` 环境变量覆盖。
 
-本文档所述的 Rust / 设置 / UI 改动，以及发布工作流与镜像脚本均已实现；剩余工作只有上面的一次性
-令牌配置和发布本身。
+本文档所述的 Rust / 设置 / UI 改动与发布工作流均已实现；CNB 侧的构建与部署由 CNB 自己的流程负责。

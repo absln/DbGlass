@@ -304,7 +304,6 @@ jobs:
       # `docs/update-sources.md` and `crates/dbglass-app/src/app/update.rs`). It is the only extra
       # asset beside the six archives: 关于's 更新日志 is read from the single Chinese changelog in
       # the repository (both sources serve it as a plain file), so the release page stays a download list.
-      # `sync-cnb.yml` re-mints the same manifest with CNB asset URLs for the mirror.
       - name: Build the updater manifest
         run: |
           set -euo pipefail
@@ -386,7 +385,7 @@ jobs:
   # (`https://gitee.com/absln/dbglass/raw/<default-branch>/latest-gitee.json`), so it is committed
   # back on every release. It lives in its own job, based on the default branch instead of on the
   # tag: pushing the tag's commit to the branch is a non-fast-forward whenever a later commit has
-  # landed on it, which failed the whole release job (v0.1.29) and took the CNB mirror with it.
+  # landed on it, which failed the whole release job (v0.1.29).
   publish-gitee-manifest:
     name: Publish latest-gitee.json
     needs: release
@@ -425,46 +424,4 @@ jobs:
             git commit -m "chore: update latest-gitee.json for ${GITHUB_REF_NAME}"
             git push origin "HEAD:${{ github.event.repository.default_branch }}"
           fi
-
-  # Mirror the release (and the Git branches/tags) to CNB, which is the update source for users who
-  # cannot reach GitHub reliably. A failure here leaves the CNB mirror behind but never unpublishes
-  # the GitHub release — clients fall back to the GitHub manifest — and `Sync to CNB` can be
-  # dispatched again for the same tag.
-  mirror-cnb:
-    name: Mirror to CNB
-    needs: release
-    runs-on: ubuntu-latest
-    # Only the canonical repository is mirrored. No owner/repo comparison here: this workflow's
-    # `github.repository` is `absln/DbGlass` and expression comparisons are case-sensitive, so an
-    # equality check on the lowercase slug silently skipped every mirror run (v0.1.28). The mirror
-    # is skipped only inside the upstream RustGrid repo this fork was imported from.
-    if: startsWith(github.ref, 'refs/tags/v') && !endsWith(github.repository, '/RustGrid')
-    # The token is an environment secret, and an environment secret never reaches a reusable
-    # workflow called with `uses:` — so this is a plain job that names the environment and runs the
-    # shared script, the same one the dispatchable `Sync to CNB` workflow runs.
-    environment:
-      name: CNB_TOKEN
-    permissions:
-      contents: read
-    concurrency:
-      group: sync-cnb-${{ github.ref_name }}
-      cancel-in-progress: false
-    env:
-      CNB_REPOSITORY: ${{ vars.CNB_REPOSITORY || 'absln/dbglass' }}
-      # The mirror checks out the repository it mirrors, then pushes it to CNB.
-      GITHUB_REPOSITORY: ${{ github.repository }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # All branches and tags, so the mirror can push them even on a tag checkout.
-          fetch-depth: 0
-
-      - name: Mirror to CNB
-        env:
-          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-          # `gh` reads GH_TOKEN; without it `gh release download` exits 4 (auth) — v0.1.28's
-          # back-fill hit exactly that.
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: ./scripts/ci/mirror-cnb.sh
 
