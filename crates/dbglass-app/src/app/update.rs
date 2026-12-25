@@ -1071,19 +1071,19 @@ impl AppView {
                             },
                         )),
                 )
+                // Height follows the notes: the card never caps itself nor scrolls inside — the
+                // 关于 page is the scroll container, so a long changelog reads as one block.
                 .child(
                     div()
                         .id("about-changelog")
                         .flex()
                         .flex_col()
                         .w_full()
-                        .max_h(px(280.0))
                         .p_3()
                         .rounded(px(8.0))
                         .border_1()
                         .border_color(rgb(theme.border))
                         .bg(rgb(theme.dialog_face))
-                        .overflow_y_scroll()
                         .child(lines),
                 )
                 .into_any_element(),
