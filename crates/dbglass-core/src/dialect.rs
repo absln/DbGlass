@@ -955,15 +955,72 @@ const CLICKHOUSE_FUNCTIONS: &[&str] = &[
 
 /// Common DuckDB scalar, aggregate, window and file-reading functions.
 const DUCKDB_FUNCTIONS: &[&str] = &[
-    "ABS", "ANY_VALUE", "ARG_MAX", "ARG_MIN", "ARRAY_AGG", "ARRAY_LENGTH", "AVG", "CAST",
-    "CEIL", "COALESCE", "CONCAT", "COUNT", "CURRENT_DATE", "CURRENT_TIMESTAMP", "DATE_DIFF",
-    "DATE_TRUNC", "DENSE_RANK", "EPOCH", "EXTRACT", "FIRST_VALUE", "FLOOR", "GENERATE_SERIES",
-    "GREATEST", "IFNULL", "JSON_EXTRACT", "JSON_EXTRACT_STRING", "LAG", "LAST_VALUE", "LEAD",
-    "LEAST", "LEFT", "LENGTH", "LIST_AGG", "LIST_VALUE", "LOWER", "LTRIM", "MAX", "MIN",
-    "NTH_VALUE", "NTILE", "NULLIF", "PERCENT_RANK", "POWER", "QUANTILE_CONT", "RANK", "READ_CSV",
-    "READ_JSON", "READ_PARQUET", "REGEXP_MATCHES", "REGEXP_REPLACE", "REPLACE", "RIGHT", "ROUND",
-    "ROW_NUMBER", "RTRIM", "SPLIT_PART", "SQRT", "STRPTIME", "STRING_AGG", "STRUCT_PACK",
-    "SUBSTRING", "SUM", "TRY_CAST", "TRIM", "UPPER", "VERSION",
+    "ABS",
+    "ANY_VALUE",
+    "ARG_MAX",
+    "ARG_MIN",
+    "ARRAY_AGG",
+    "ARRAY_LENGTH",
+    "AVG",
+    "CAST",
+    "CEIL",
+    "COALESCE",
+    "CONCAT",
+    "COUNT",
+    "CURRENT_DATE",
+    "CURRENT_TIMESTAMP",
+    "DATE_DIFF",
+    "DATE_TRUNC",
+    "DENSE_RANK",
+    "EPOCH",
+    "EXTRACT",
+    "FIRST_VALUE",
+    "FLOOR",
+    "GENERATE_SERIES",
+    "GREATEST",
+    "IFNULL",
+    "JSON_EXTRACT",
+    "JSON_EXTRACT_STRING",
+    "LAG",
+    "LAST_VALUE",
+    "LEAD",
+    "LEAST",
+    "LEFT",
+    "LENGTH",
+    "LIST_AGG",
+    "LIST_VALUE",
+    "LOWER",
+    "LTRIM",
+    "MAX",
+    "MIN",
+    "NTH_VALUE",
+    "NTILE",
+    "NULLIF",
+    "PERCENT_RANK",
+    "POWER",
+    "QUANTILE_CONT",
+    "RANK",
+    "READ_CSV",
+    "READ_JSON",
+    "READ_PARQUET",
+    "REGEXP_MATCHES",
+    "REGEXP_REPLACE",
+    "REPLACE",
+    "RIGHT",
+    "ROUND",
+    "ROW_NUMBER",
+    "RTRIM",
+    "SPLIT_PART",
+    "SQRT",
+    "STRPTIME",
+    "STRING_AGG",
+    "STRUCT_PACK",
+    "SUBSTRING",
+    "SUM",
+    "TRY_CAST",
+    "TRIM",
+    "UPPER",
+    "VERSION",
 ];
 
 #[cfg(test)]
@@ -998,7 +1055,11 @@ mod tests {
                 .builtin_functions()
                 .contains(&"toStartOfDay")
         );
-        assert!(DriverDialect::DuckDb.builtin_functions().contains(&"READ_PARQUET"));
+        assert!(
+            DriverDialect::DuckDb
+                .builtin_functions()
+                .contains(&"READ_PARQUET")
+        );
         assert!(DriverDialect::Generic.builtin_functions().is_empty());
     }
 
