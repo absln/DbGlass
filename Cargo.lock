@@ -2250,7 +2250,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "dbglass-app"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2301,7 +2301,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-backup"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "dbglass-core",
  "serde",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-cli"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "dbglass-backup",
  "dbglass-core",
@@ -2329,7 +2329,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-clickhouse"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "clickhouse",
@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-config"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-core"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "serde",
@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-duckdb"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2386,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-export"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "arrow",
  "chrono",
@@ -2398,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-import"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "arrow",
  "calamine",
@@ -2411,7 +2411,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-mongodb"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-mysql"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2440,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-odbc"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "dbglass-core",
@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-oracle"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2463,7 +2463,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-postgresql"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2476,7 +2476,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-redis"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "dbglass-core",
@@ -2488,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-sqlite"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "dbglass-core",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-sqlserver"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "async-trait",
  "bb8",
@@ -2514,7 +2514,7 @@ dependencies = [
 
 [[package]]
 name = "dbglass-tunnel"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "base64 0.22.1",
  "dbglass-core",
