@@ -26,43 +26,37 @@ use std::time::Duration;
 const REPO_OWNER: &str = "absln";
 const REPO_NAME: &str = "dbglass";
 
-/// The CNB mirror of the release page (see `docs/update-sources.md`).
+/// The CNB mirror of the repository (see `docs/update-sources.md`).
 const CNB_REPO: &str = "absln/dbglass";
-/// The Gitee mirror of the repository: same tags and assets, reachable where GitHub is not.
-const GITEE_REPO: &str = "absln/dbglass";
 
-/// Stable manifest URLs. `releases/latest/download/<file>` is a plain redirect to the newest
-/// release's asset — not the REST API, so checking never consumes GitHub's 60/hour quota and the
-/// sources can be tried in any order.
+/// Stable manifest URLs. GitHub's `releases/latest/download/<file>` is a plain redirect to the
+/// newest release's asset — not the REST API, so checking never consumes the 60/hour quota. CNB
+/// mirrors the repository, so it serves the manifest the release job commits to the default branch.
 const GITHUB_MANIFEST: &str =
     "https://github.com/absln/dbglass/releases/latest/download/latest.json";
-const GITEE_MANIFEST: &str = "https://gitee.com/absln/dbglass/raw/main/latest-gitee.json";
-const CNB_MANIFEST: &str = "https://cnb.cool/absln/dbglass/-/releases/latest/download/latest.json";
+const CNB_MANIFEST: &str = "https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json";
 
 /// How long a manifest fetch may take before the next source is tried.
 const UPDATE_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The manifest URLs to try: the chosen source first, then the other two as fallbacks, so a mirror
+/// The manifest URLs to try: the chosen source first, then the other one as a fallback, so a mirror
 /// outage or a missed upload never hides an update.
-fn manifest_urls(source: UpdateSource) -> [&'static str; 3] {
+fn manifest_urls(source: UpdateSource) -> [&'static str; 2] {
     match source {
-        UpdateSource::Github => [GITHUB_MANIFEST, GITEE_MANIFEST, CNB_MANIFEST],
-        UpdateSource::Gitee => [GITEE_MANIFEST, GITHUB_MANIFEST, CNB_MANIFEST],
-        UpdateSource::Cnb => [CNB_MANIFEST, GITEE_MANIFEST, GITHUB_MANIFEST],
+        UpdateSource::Github => [GITHUB_MANIFEST, CNB_MANIFEST],
+        UpdateSource::Cnb => [CNB_MANIFEST, GITHUB_MANIFEST],
     }
 }
 
-/// The changelog URLs for one file, in the same order as [`manifest_urls`]. All three are plain
-/// file reads of the repository's default branch (`Sync to CNB` mirrors the branches and tags),
-/// so the notes need no extra release assets.
-fn changelog_urls(source: UpdateSource, file: &str) -> [String; 3] {
+/// The changelog URLs for one file, in the same order as [`manifest_urls`]. Both are plain file
+/// reads of the repository's default branch (`Sync to CNB` mirrors the branches), so the notes need
+/// no extra release assets.
+fn changelog_urls(source: UpdateSource, file: &str) -> [String; 2] {
     let github = format!("https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/main/{file}");
-    let gitee = format!("https://gitee.com/{GITEE_REPO}/raw/main/{file}");
     let cnb = format!("https://cnb.cool/{CNB_REPO}/-/git/raw/main/{file}");
     match source {
-        UpdateSource::Github => [github, gitee, cnb],
-        UpdateSource::Gitee => [gitee, github, cnb],
-        UpdateSource::Cnb => [cnb, gitee, github],
+        UpdateSource::Github => [github, cnb],
+        UpdateSource::Cnb => [cnb, github],
     }
 }
 
@@ -1154,7 +1148,7 @@ mod tests {
         // 关于 must not render it as notes. A hand-written body still says something worth reading
         // when no changelog documents the version (the injected reader finds nothing here).
         let links = format!(
-            "{}\n### 更新日志\n\n- [简体中文](https://example.com/CHANGELOG_zh.md)\n",
+            "{}\n### 更新日志\n\n- [简体中文](https://example.com/CHANGELOG.md)\n",
             changelog::CHANGELOG_LINKS_MARKER
         );
         assert_eq!(
@@ -1172,44 +1166,35 @@ mod tests {
     #[test]
     fn an_update_source_tries_the_chosen_host_first() {
         // The 关于 choice only reorders the hosts: whichever one is unreachable or still uploading,
-        // another still answers, so a mirror problem never hides an update. GitHub is canonical,
-        // Gitee is the one that survives a blocked GitHub, CNB is the oldest mirror.
-        assert_eq!(
-            manifest_urls(UpdateSource::Gitee),
-            [GITEE_MANIFEST, GITHUB_MANIFEST, CNB_MANIFEST]
-        );
+        // the other still answers, so a mirror problem never hides an update.
         assert_eq!(
             manifest_urls(UpdateSource::Cnb),
-            [CNB_MANIFEST, GITEE_MANIFEST, GITHUB_MANIFEST]
+            [CNB_MANIFEST, GITHUB_MANIFEST]
         );
         assert_eq!(
             manifest_urls(UpdateSource::Github),
-            [GITHUB_MANIFEST, GITEE_MANIFEST, CNB_MANIFEST]
+            [GITHUB_MANIFEST, CNB_MANIFEST]
         );
-        let cnb = changelog_urls(UpdateSource::Cnb, "CHANGELOG_zh.md");
+        let cnb = changelog_urls(UpdateSource::Cnb, "CHANGELOG.md");
         // The notes are plain repository files on every host (see "Release notes without the API"),
         // not release assets: `Sync to CNB` mirrors the branches too.
         assert_eq!(
             cnb[0],
-            "https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG_zh.md"
+            "https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG.md"
         );
         assert_eq!(
             cnb[1],
-            "https://gitee.com/absln/dbglass/raw/main/CHANGELOG_zh.md"
+            "https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG.md"
         );
+        let github = changelog_urls(UpdateSource::Github, "CHANGELOG.md");
         assert_eq!(
-            cnb[2],
-            "https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md"
-        );
-        let gitee = changelog_urls(UpdateSource::Gitee, "CHANGELOG_zh.md");
-        assert_eq!(
-            gitee[0],
-            "https://gitee.com/absln/dbglass/raw/main/CHANGELOG_zh.md"
+            github[0],
+            "https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG.md"
         );
     }
 
     #[test]
-    #[ignore = "network: reads the live GitHub, Gitee and CNB release manifests"]
+    #[ignore = "network: reads the live GitHub and CNB release manifests"]
     fn the_live_manifests_are_readable() {
         // Both sources serve the same schema-1 manifest, which is the path every new release goes
         // through (see `docs/update-sources.md`). One host being unreachable is exactly what the
@@ -1219,7 +1204,6 @@ mod tests {
         let mut errors = Vec::new();
         for (name, url, source) in [
             ("GitHub", GITHUB_MANIFEST, UpdateSource::Github),
-            ("Gitee", GITEE_MANIFEST, UpdateSource::Gitee),
             ("CNB", CNB_MANIFEST, UpdateSource::Cnb),
         ] {
             match check_manifest(url, source, LanguageSetting::En) {

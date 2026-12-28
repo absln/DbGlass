@@ -314,14 +314,6 @@ jobs:
             --version "$version" \
             --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
             --out dist/latest.json
-          # The Gitee mirror serves the same release with asset URLs under gitee.com, so users on a
-          # network where every GitHub host times out still get updates (the app tries Gitee first).
-          node tools/release/make-manifest.mjs \
-            --dir dist \
-            --tag "${GITHUB_REF_NAME}" \
-            --version "$version" \
-            --base-url "https://gitee.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
-            --out dist/latest-gitee.json
 
       # The release body only links to the single Chinese changelog: the app reads the notes from
       # that file in every UI language (see `crates/dbglass-app/src/app/changelog.rs`). It must
@@ -336,15 +328,15 @@ jobs:
               inside { print }
             ' "$1"
           }
-          if [ ! -f CHANGELOG_zh.md ] || [ -z "$(section CHANGELOG_zh.md 2>/dev/null)" ]; then
-            echo "::error::CHANGELOG_zh.md has no section for $version — add it before tagging"
+          if [ ! -f CHANGELOG.md ] || [ -z "$(section CHANGELOG.md 2>/dev/null)" ]; then
+            echo "::error::CHANGELOG.md has no section for $version — add it before tagging"
             exit 1
           fi
           {
             echo "<!-- dbglass:changelog -->"
             echo "### 更新日志"
             echo
-            echo "- [简体中文](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG_zh.md)"
+            echo "- [简体中文](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md)"
           } > release-notes.md
           cat release-notes.md
 
@@ -381,13 +373,13 @@ jobs:
           done
           exit "$missing"
 
-  # The Gitee manifest the app tries first is a plain file on the default branch
-  # (`https://gitee.com/absln/dbglass/raw/<default-branch>/latest-gitee.json`), so it is committed
-  # back on every release. It lives in its own job, based on the default branch instead of on the
-  # tag: pushing the tag's commit to the branch is a non-fast-forward whenever a later commit has
+  # CNB mirrors the repository's branches, so the app's CNB update source reads the manifest as a
+  # plain file on the default branch (`https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json`).
+  # It is committed back on every release, in its own job based on the default branch instead of on
+  # the tag: pushing the tag's commit to the branch is a non-fast-forward whenever a later commit has
   # landed on it, which failed the whole release job (v0.1.29).
-  publish-gitee-manifest:
-    name: Publish latest-gitee.json
+  publish-cnb-manifest:
+    name: Publish latest.json
     needs: release
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -405,7 +397,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Regenerate and commit the Gitee manifest
+      - name: Regenerate and commit the manifest
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
@@ -413,15 +405,15 @@ jobs:
             --dir dist \
             --tag "${GITHUB_REF_NAME}" \
             --version "$version" \
-            --base-url "https://gitee.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
-            --out latest-gitee.json
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
+            --out latest.json
           git config user.name  'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add latest-gitee.json
+          git add latest.json
           if git diff --cached --quiet; then
-            echo 'latest-gitee.json unchanged'
+            echo 'latest.json unchanged'
           else
-            git commit -m "chore: update latest-gitee.json for ${GITHUB_REF_NAME}"
+            git commit -m "chore: update latest.json for ${GITHUB_REF_NAME}"
             git push origin "HEAD:${{ github.event.repository.default_branch }}"
           fi
 

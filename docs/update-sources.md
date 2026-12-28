@@ -76,7 +76,7 @@ self_update = { version = "1.3", default-features = false, features = [
 const GITHUB_MANIFEST: &str =
     "https://github.com/absln/dbglass/releases/latest/download/latest.json";
 const CNB_MANIFEST: &str =
-    "https://cnb.cool/absln/dbglass/-/releases/latest/download/latest.json";
+    "https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json";
 ```
 
 `releases/latest/download/<asset>` 不是 REST API：它只是重定向到最新非草稿发布的资源，没有速率限制。
@@ -107,9 +107,8 @@ const CNB_MANIFEST: &str =
 - 资源 `name` 必须继续包含 `DbGlass` 和 `PLATFORM` 标记
   （`windows-x64`、`macos-arm64` 等）——与现在保持一致。
 - `digest` 让被损坏或被篡改的镜像在安装前就失败（`.verify_release_digest`）。
-- **GitHub 那份**指向 GitHub 的资源 URL；**CNB 那份**通过把 URL 前缀改写为
-  `https://cnb.cool/absln/dbglass/-/releases/download/` 生成。在发布时完成改写（而不是像 DBX 那样
-  放在应用里），可以让客户端不带镜像相关的 URL 逻辑，也让每个来源的清单能独立校验。
+- 只有**一份**清单，资源 URL 指向 GitHub；CNB 侧不另生成清单，只把同一份文件（提交回默认分支的
+  `latest.json`）按其镜像的仓库原文提供出来。
 
 ### 3.3 来源选择与回退
 
@@ -144,9 +143,9 @@ fn manifest_urls(source: UpdateSource) -> [&'static str; 2] {
 `fetch_repo_file(file, source)` 改为读取普通文件而不是 `api.github.com`，回退顺序相同
 （contents API 保留为最后手段）：
 
-- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG_zh.md`（CNB 侧仓库由 CNB
+- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG.md`（CNB 侧仓库由 CNB
   自己的构建流程同步，无需额外的发布资源）。
-- GitHub：`https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md`。
+- GitHub：`https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG.md`。
 
 `changelog::version_notes(version, language, fetch)` 保持不变，只替换读取器。这去掉了第二次
 REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况下也能工作。
@@ -216,9 +215,8 @@ REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况�
 - `.github/workflows/release.yml` —— `release` job 把它生成到 `dist/latest.json`，是六个归档包之外
   **唯一**的额外资源（更新日志仍留在仓库中，因此发布页保持为下载列表）；随后
   `softprops/action-gh-release` 照旧上传 `dist/*`。
-- CNB 侧**不再由 GitHub 推送**：分支与标签只推到 GitHub，镜像仓库 `cnb.cool/absln/dbglass`
-  的同步与出包交给 CNB 自己的构建/部署流程（<https://docs.cnb.cool/en/build/deploy.html>）。
-  GitHub 的 release 始终是权威版本；CNB 那份清单落后时，客户端会退回 GitHub 清单。
+- `publish-cnb-manifest` job 再把同一份清单重新生成并提交回默认分支的 `latest.json`，CNB 镜像因此
+  总能读到当前版本的清单（仓库镜像负责分发，GitHub 侧不再往 CNB 推 release 资源）。
 
 ## 4. 边界情况与应对措施
 

@@ -6,7 +6,7 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `tools/release/make-manifest.mjs` | 生成 `schema 1` 清单（`latest.json` / `latest-gitee.json`） |
+| `tools/release/make-manifest.mjs` | 生成 `schema 1` 清单（`latest.json`） |
 | `scripts/release.ps1` | 本地一条命令出包（编译 → 打包 → 清单 → 可选打 tag 推送） |
 | `scripts/ci/locate-fxc.ps1` | CI 上找 Windows SDK 的 `fxc.exe`（GPUI 的 HLSL 要用）+ 路径重映射 |
 | `.github/workflows/ci.yml` | fmt + clippy（带注解）+ test（带注解）+ audit + Windows release 闸门 |
@@ -30,7 +30,6 @@
 <App>-<version>-<platform>.tar.gz     # Linux 包（-Archive tar.gz）
 <asset>.sha256                        # 与 sha256sum 输出同格式
 latest.json                            # 清单（GitHub 下载地址，收全所有平台）
-latest-gitee.json                      # 清单（Gitee 下载地址，DbGlass 换成 CNB）
 VERSION.txt                            # 本次构建的人读摘要
 ```
 
@@ -120,10 +119,8 @@ pwsh -File .\scripts\release.ps1 -Push
 
 ## 镜像
 
-- **Gitee**：`publish` 作业把 `latest.json` / `latest-gitee.json` 提交回默认分支，
-  客户端先读 raw 清单（国内直连 github.com 常常不通），下载地址换成 gitee。
-- **CNB**：GitHub 侧不再推送。镜像仓库（`cnb.cool/absln/dbglass`）由 CNB 自己的构建/部署流程负责，
-  这里只推代码与 tag；GitHub 的 release 始终是权威版本，客户端选择 CNB 来源时退回 GitHub 清单。
+- **CNB**：GitHub 侧不再推送 release 资源。`publish-cnb-manifest` 作业把 `latest.json` 提交回默认分支，
+  镜像仓库（`cnb.cool/absln/dbglass`）因此总能读到当前版本的清单；GitHub 的 release 始终是权威版本。
   构建与部署配置见 <https://docs.cnb.cool/en/build/deploy.html>。
 
 ## 本地与 CI 必须同构

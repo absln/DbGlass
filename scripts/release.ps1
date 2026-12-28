@@ -153,8 +153,8 @@ node @ghArgs
 if ($LASTEXITCODE -ne 0) { throw "make-manifest 失败（$LASTEXITCODE）" }
 
 if ($cfg.GiteeSlug) {
-    # 国内网络连不上 github.com：客户端先读 gitee 那份（见各仓 update.rs 的清单源顺序），
-    # 版本与 sha256 完全一致，只是下载地址换成 gitee。
+    # 国内网络连不上 github.com：客户端先读镜像那份（见各仓 update.rs 的清单源顺序），
+    # 版本与 sha256 完全一致，只是下载地址换成镜像站。
     Write-Step '生成 dist/latest-gitee.json'
     $giteeArgs = $baseArgs + @('--base-url', "https://gitee.com/$($cfg.GiteeSlug)/releases/download/$tag/", '--out', 'dist/latest-gitee.json')
     node @giteeArgs

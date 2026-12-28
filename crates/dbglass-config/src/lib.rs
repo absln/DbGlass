@@ -199,17 +199,15 @@ impl LanguageSetting {
 
 /// Where the updater reads its release manifest and downloads the archive from.
 ///
-/// All sources serve the same `latest.json` content (see `docs/update-sources.md`); GitHub is the
-/// canonical release host, Gitee (`gitee.com/absln/dbglass`) the mirror that stays reachable on
-/// networks where every GitHub host times out, CNB (`cnb.cool`) another mirror. Stored in
-/// `settings.json` (`"github"` / `"gitee"` / `"cnb"`), chosen on 选项 → 关于.
+/// Both sources serve the same `latest.json` content (see `docs/update-sources.md`): GitHub is the
+/// canonical release host, CNB (`cnb.cool`) mirrors the repository and serves the manifest committed
+/// to its default branch. Stored in `settings.json` (`"github"` / `"cnb"`), chosen on 选项 → 关于;
+/// an unknown or retired value (`"gitee"`) means GitHub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum UpdateSource {
     #[default]
     #[serde(rename = "github")]
     Github,
-    #[serde(rename = "gitee")]
-    Gitee,
     #[serde(rename = "cnb")]
     Cnb,
 }
@@ -219,7 +217,6 @@ impl UpdateSource {
     pub fn value(self) -> &'static str {
         match self {
             UpdateSource::Github => "github",
-            UpdateSource::Gitee => "gitee",
             UpdateSource::Cnb => "cnb",
         }
     }
@@ -227,7 +224,6 @@ impl UpdateSource {
     /// The source for a stored `settings.json` value (anything unknown means GitHub).
     pub fn from_value(value: &str) -> Self {
         match value {
-            "gitee" => UpdateSource::Gitee,
             "cnb" => UpdateSource::Cnb,
             _ => UpdateSource::Github,
         }

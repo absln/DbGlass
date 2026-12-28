@@ -100,7 +100,6 @@ fn theme_from_value(value: &str) -> ThemeSetting {
 fn update_source_options() -> Vec<ComboOption> {
     vec![
         ComboOption::new(UpdateSource::Github.value(), "GitHub"),
-        ComboOption::new(UpdateSource::Gitee.value(), "Gitee"),
         ComboOption::new(UpdateSource::Cnb.value(), "CNB"),
     ]
 }

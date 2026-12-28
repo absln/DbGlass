@@ -3,36 +3,36 @@
   "releases": [
     {
       "version": "0.1.30",
-      "date": "2026-12-26T15:31:06Z",
+      "date": "2026-12-26T15:30:35Z",
       "assets": [
         {
           "name": "DbGlass-0.1.30-linux-arm64.tar.gz",
-          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-linux-arm64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-linux-arm64.tar.gz",
           "digest": "sha256:9d36fddd9e48803a98c5381ec69d06624b8218bd3491fe946fd3383366a3238d"
         },
         {
           "name": "DbGlass-0.1.30-linux-x64.tar.gz",
-          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-linux-x64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-linux-x64.tar.gz",
           "digest": "sha256:69abbaa08e423b433f258c3f951ebeb15a7934d992b5543fa3ab6cae9a231244"
         },
         {
           "name": "DbGlass-0.1.30-macos-arm64.tar.gz",
-          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-macos-arm64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-macos-arm64.tar.gz",
           "digest": "sha256:e5b78cd0fc782b70a67b7f348ac56b3fcfa4cdc52beee8c0448fb268c62031e9"
         },
         {
           "name": "DbGlass-0.1.30-macos-x64.tar.gz",
-          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-macos-x64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-macos-x64.tar.gz",
           "digest": "sha256:ada9fcc4805c7b662d99c5d205386b039b6594f7ba5a89c3dbfd821bc61f5fc8"
         },
         {
           "name": "DbGlass-0.1.30-windows-arm64.zip",
-          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-windows-arm64.zip",
+          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-windows-arm64.zip",
           "digest": "sha256:1324829a6dc540b8b1e3d63ac6cf8a0986ab2c9d563cdabdf9efa6e6d4643d65"
         },
         {
           "name": "DbGlass-0.1.30-windows-x64.zip",
-          "url": "https://gitee.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-windows-x64.zip",
+          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.30/DbGlass-0.1.30-windows-x64.zip",
           "digest": "sha256:3577f4adf1d99a7ccdca6b89b337061a6c8fb406759e1f9920347c0315d3e51a"
         }
       ]
