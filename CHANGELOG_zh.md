@@ -4,6 +4,12 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.31] - 2026-12-28
+
+### 变更
+
+- 更新源去掉 Gitee，CNB 来源改读仓库清单，不再停在旧版本。
+
 ## [0.1.30] - 2026-12-26
 
 ### 新增
