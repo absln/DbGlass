@@ -143,9 +143,9 @@ fn manifest_urls(source: UpdateSource) -> [&'static str; 2] {
 `fetch_repo_file(file, source)` 改为读取普通文件而不是 `api.github.com`，回退顺序相同
 （contents API 保留为最后手段）：
 
-- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG.md`（CNB 侧仓库由 CNB
+- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG_zh.md`（CNB 侧仓库由 CNB
   自己的构建流程同步，无需额外的发布资源）。
-- GitHub：`https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG.md`。
+- GitHub：`https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md`。
 
 `changelog::version_notes(version, language, fetch)` 保持不变，只替换读取器。这去掉了第二次
 REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况下也能工作。
