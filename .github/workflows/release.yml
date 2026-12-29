@@ -374,7 +374,7 @@ jobs:
           exit "$missing"
 
   # CNB mirrors the repository's branches, so the app's CNB update source reads the manifest as a
-  # plain file on the default branch (`https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json`).
+  # plain file on the default branch (`https://cnb.cool/absln/dbglass/-/git/raw/master/latest.json`).
   # It is committed back on every release, in its own job based on the default branch instead of on
   # the tag: pushing the tag's commit to the branch is a non-fast-forward whenever a later commit has
   # landed on it, which failed the whole release job (v0.1.29).

@@ -34,7 +34,7 @@ const CNB_REPO: &str = "absln/dbglass";
 /// mirrors the repository, so it serves the manifest the release job commits to the default branch.
 const GITHUB_MANIFEST: &str =
     "https://github.com/absln/dbglass/releases/latest/download/latest.json";
-const CNB_MANIFEST: &str = "https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json";
+const CNB_MANIFEST: &str = "https://cnb.cool/absln/dbglass/-/git/raw/master/latest.json";
 
 /// How long a manifest fetch may take before the next source is tried.
 const UPDATE_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -52,8 +52,9 @@ fn manifest_urls(source: UpdateSource) -> [&'static str; 2] {
 /// reads of the repository's default branch (`Sync to CNB` mirrors the branches), so the notes need
 /// no extra release assets.
 fn changelog_urls(source: UpdateSource, file: &str) -> [String; 2] {
-    let github = format!("https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/main/{file}");
-    let cnb = format!("https://cnb.cool/{CNB_REPO}/-/git/raw/main/{file}");
+    let github =
+        format!("https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/master/{file}");
+    let cnb = format!("https://cnb.cool/{CNB_REPO}/-/git/raw/master/{file}");
     match source {
         UpdateSource::Github => [github, cnb],
         UpdateSource::Cnb => [cnb, github],
@@ -1180,16 +1181,16 @@ mod tests {
         // not release assets: `Sync to CNB` mirrors the branches too.
         assert_eq!(
             cnb[0],
-            "https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG_zh.md"
+            "https://cnb.cool/absln/dbglass/-/git/raw/master/CHANGELOG_zh.md"
         );
         assert_eq!(
             cnb[1],
-            "https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md"
+            "https://raw.githubusercontent.com/absln/dbglass/master/CHANGELOG_zh.md"
         );
         let github = changelog_urls(UpdateSource::Github, "CHANGELOG_zh.md");
         assert_eq!(
             github[0],
-            "https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md"
+            "https://raw.githubusercontent.com/absln/dbglass/master/CHANGELOG_zh.md"
         );
     }
 

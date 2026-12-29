@@ -76,7 +76,7 @@ self_update = { version = "1.3", default-features = false, features = [
 const GITHUB_MANIFEST: &str =
     "https://github.com/absln/dbglass/releases/latest/download/latest.json";
 const CNB_MANIFEST: &str =
-    "https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json";
+    "https://cnb.cool/absln/dbglass/-/git/raw/master/latest.json";
 ```
 
 `releases/latest/download/<asset>` 不是 REST API：它只是重定向到最新非草稿发布的资源，没有速率限制。
@@ -143,9 +143,9 @@ fn manifest_urls(source: UpdateSource) -> [&'static str; 2] {
 `fetch_repo_file(file, source)` 改为读取普通文件而不是 `api.github.com`，回退顺序相同
 （contents API 保留为最后手段）：
 
-- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/main/CHANGELOG_zh.md`（CNB 侧仓库由 CNB
+- CNB：`https://cnb.cool/absln/dbglass/-/git/raw/master/CHANGELOG_zh.md`（CNB 侧仓库由 CNB
   自己的构建流程同步，无需额外的发布资源）。
-- GitHub：`https://raw.githubusercontent.com/absln/dbglass/main/CHANGELOG_zh.md`。
+- GitHub：`https://raw.githubusercontent.com/absln/dbglass/master/CHANGELOG_zh.md`。
 
 `changelog::version_notes(version, language, fetch)` 保持不变，只替换读取器。这去掉了第二次
 REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况下也能工作。
