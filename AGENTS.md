@@ -1790,11 +1790,11 @@ make more engines cheap later — do not build those features early.
   `AppIcon.icns` (next bullet), so this is the fallback that keeps a bundle-less run — an install the
   updater left bare, or the executable copied out of `Contents/MacOS` — from showing the generic
   executable icon.
-- **The macOS release is a `.app` bundle, and the updater swaps it as one.** macOS is **not built
-  by this fork's CI**: `release.yml` ships Windows and Linux only, and the bundle assembly that
-  needed `packaging/macos/` (`Info.plist` template + `make-icns.sh`, which turns
-  `assets/logo_dock.png` into `Contents/Resources/AppIcon.icns` via `sips`/`iconutil`) was removed
-  with the macOS matrix entries — restore both to re-enable macOS releases.
+- **The macOS release is a `.app` bundle, and the updater swaps it as one.** `release.yml` builds
+  `macos-arm64` (macos-15) and `macos-x64` (macos-15-intel); the bundle assembly copies the
+  `Info.plist` template and the committed `AppIcon.icns` from `packaging/macos/`. The icon is
+  generated once (`sips`/`iconutil` output from `assets/logo_dock.png`) and checked in, so CI only
+  copies it and never re-renders.
   `update.rs::configure_macos_layout` still mirrors the bundle layout: inside a bundle
   it uses `self_update`'s **bundle mode** (`bundle_path_in_archive("DbGlass.app")`, which swaps the
   whole directory in one rename and defaults its install path to the nearest `.app` ancestor of the
