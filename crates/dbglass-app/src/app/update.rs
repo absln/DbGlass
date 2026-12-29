@@ -1149,7 +1149,7 @@ mod tests {
         // 关于 must not render it as notes. A hand-written body still says something worth reading
         // when no changelog documents the version (the injected reader finds nothing here).
         let links = format!(
-            "{}\n### 更新日志\n\n- [简体中文](https://example.com/CHANGELOG_zh.md)\n",
+            "{}\n### 更新日志\n\n- [简体中文](https://example.com/CHANGELOG.md)\n",
             changelog::CHANGELOG_LINKS_MARKER
         );
         assert_eq!(
@@ -1176,21 +1176,21 @@ mod tests {
             manifest_urls(UpdateSource::Github),
             [GITHUB_MANIFEST, CNB_MANIFEST]
         );
-        let cnb = changelog_urls(UpdateSource::Cnb, "CHANGELOG_zh.md");
+        let cnb = changelog_urls(UpdateSource::Cnb, "CHANGELOG.md");
         // The notes are plain repository files on every host (see "Release notes without the API"),
         // not release assets: `Sync to CNB` mirrors the branches too.
         assert_eq!(
             cnb[0],
-            "https://cnb.cool/absln/dbglass/-/git/raw/master/CHANGELOG_zh.md"
+            "https://cnb.cool/absln/dbglass/-/git/raw/master/CHANGELOG.md"
         );
         assert_eq!(
             cnb[1],
-            "https://raw.githubusercontent.com/absln/dbglass/master/CHANGELOG_zh.md"
+            "https://raw.githubusercontent.com/absln/dbglass/master/CHANGELOG.md"
         );
-        let github = changelog_urls(UpdateSource::Github, "CHANGELOG_zh.md");
+        let github = changelog_urls(UpdateSource::Github, "CHANGELOG.md");
         assert_eq!(
             github[0],
-            "https://raw.githubusercontent.com/absln/dbglass/master/CHANGELOG_zh.md"
+            "https://raw.githubusercontent.com/absln/dbglass/master/CHANGELOG.md"
         );
     }
 

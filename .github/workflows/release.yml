@@ -328,15 +328,15 @@ jobs:
               inside { print }
             ' "$1"
           }
-          if [ ! -f CHANGELOG_zh.md ] || [ -z "$(section CHANGELOG_zh.md 2>/dev/null)" ]; then
-            echo "::error::CHANGELOG_zh.md has no section for $version — add it before tagging"
+          if [ ! -f CHANGELOG.md ] || [ -z "$(section CHANGELOG.md 2>/dev/null)" ]; then
+            echo "::error::CHANGELOG.md has no section for $version — add it before tagging"
             exit 1
           fi
           {
             echo "<!-- dbglass:changelog -->"
             echo "### 更新日志"
             echo
-            echo "- [简体中文](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG_zh.md)"
+            echo "- [简体中文](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md)"
           } > release-notes.md
           cat release-notes.md
 

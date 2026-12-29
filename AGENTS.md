@@ -6,7 +6,7 @@ not a later refactor.
 
 ## Repository layout (Cargo workspace)
 
-- Root files: `AGENTS.md`, the Chinese `README.md`, and the Chinese `CHANGELOG_zh.md` — **every
+- Root files: `AGENTS.md`, the Chinese `README.md`, and the Chinese `CHANGELOG.md` — **every
   version change is recorded in the Chinese changelog** (see Commands). Documentation is Chinese-only.
 - `crates/dbglass-core` — engine-agnostic domain: `Driver`/`Connection` traits, models
   (`CellValue`, `ConnectionProfile`, `TablePage`, ...), `Error`, `DriverRegistry`.
@@ -358,12 +358,12 @@ not a later refactor.
   request.
 - **Every version change is recorded in the Chinese changelog — no exceptions.** The moment the
   workspace version in the root `Cargo.toml` changes, the same commit writes that version's section
-  into `CHANGELOG_zh.md` (newest first, Keep-a-Changelog headings — 新增 / 变更 / 修复) describing
+  into `CHANGELOG.md` (newest first, Keep-a-Changelog headings — 新增 / 变更 / 修复) describing
   what the version brings. **Keep entries short: one line per change, user-visible outcome only** —
   no implementation detail, no file names, no restating the issue; the section becomes the GitHub
   release notes verbatim, so a long entry makes an overlong release. The file stays in Chinese
   throughout; the only exceptions are engine/product names, identifiers, file paths and code spans.
-  `CHANGELOG_zh.md` is the single source of the version's own notes: the release job publishes a
+  `CHANGELOG.md` is the single source of the version's own notes: the release job publishes a
   link-only body pointing at it and fails when the section is missing, alongside its
   tag-vs-`Cargo.toml` check. 选项 → 关于 fetches the newer release's section — never this build's
   own — from that changelog (`changelog::version_notes`), and leaves the 更新日志 section off the page

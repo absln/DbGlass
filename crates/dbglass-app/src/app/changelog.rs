@@ -4,7 +4,7 @@
 //! `update.rs`): with this build already the newest release there is nothing to describe, and the
 //! section stays off the page rather than repeating the version shown above it.
 //!
-//! The notes are read from the repository's single curated Chinese changelog (`CHANGELOG_zh.md`)
+//! The notes are read from the repository's single curated Chinese changelog (`CHANGELOG.md`)
 //! and the version's section inside it, regardless of the UI's language. The release body is no
 //! longer a changelog: the release workflow publishes a link to that file instead (see
 //! `.github/workflows/release.yml`).
@@ -12,7 +12,7 @@
 use super::*;
 
 /// The single Chinese changelog, which the app reads in every UI language.
-pub(super) const CHANGELOG: &str = "CHANGELOG_zh.md";
+pub(super) const CHANGELOG: &str = "CHANGELOG.md";
 
 /// The marker the release workflow puts in the link-only release body it publishes. Such a body is
 /// navigation, not notes, so 关于 never renders it.
@@ -193,7 +193,7 @@ mod tests {
     /// The repository's single Chinese changelog, as the release job reads it. 关于 itself no longer
     /// embeds it — it describes only a newer release — but the rule that every version is written
     /// into it is still what gives the release job (and the panel) something to publish.
-    const CHANGELOG_ZH: &str = include_str!("../../../../CHANGELOG_zh.md");
+    const CHANGELOG_ZH: &str = include_str!("../../../../CHANGELOG.md");
 
     const SAMPLE: &str = "\
 # Changelog
@@ -255,12 +255,12 @@ First release.
         // One Chinese changelog serves every UI language; both settings read the same file.
         let chinese = "## [0.1.1]\n\n- 中文\n";
         let files = |file: &str| match file {
-            "CHANGELOG_zh.md" => Some(chinese.to_string()),
+            "CHANGELOG.md" => Some(chinese.to_string()),
             _ => None,
         };
 
         for language in [LanguageSetting::En, LanguageSetting::ZhCn] {
-            assert_eq!(changelog_file(language), "CHANGELOG_zh.md");
+            assert_eq!(changelog_file(language), "CHANGELOG.md");
             assert_eq!(
                 version_notes("0.1.1", language, files).as_deref(),
                 Some(chinese.trim_end())
@@ -316,7 +316,7 @@ First release.
         // fetched file rather than from this build, which may carry a bump the repository has not
         // seen yet.
         let chinese = update::fetch_repo_file(CHANGELOG, UpdateSource::Github)
-            .expect("CHANGELOG_zh.md is fetchable");
+            .expect("CHANGELOG.md is fetchable");
         let newest = version_blocks(&chinese)
             .into_iter()
             .filter_map(version_heading)
@@ -342,10 +342,10 @@ First release.
         // changelog leaves the release job with nothing to publish — and 关于 with nothing to show
         // for that version while it is the newer release.
         let section = version_section(CHANGELOG_ZH, APP_VERSION)
-            .unwrap_or_else(|| panic!("CHANGELOG_zh.md has no entry for version {APP_VERSION}"));
+            .unwrap_or_else(|| panic!("CHANGELOG.md has no entry for version {APP_VERSION}"));
         assert!(
             section.starts_with(&format!("## [{APP_VERSION}]")),
-            "CHANGELOG_zh.md's {APP_VERSION} entry must start at its own heading"
+            "CHANGELOG.md's {APP_VERSION} entry must start at its own heading"
         );
     }
 }
