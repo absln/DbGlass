@@ -76,7 +76,7 @@ self_update = { version = "1.3", default-features = false, features = [
 const GITHUB_MANIFEST: &str =
     "https://github.com/absln/dbglass/releases/latest/download/latest.json";
 const CNB_MANIFEST: &str =
-    "https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json";
+    "https://cnb.cool/absln/dbglass/-/releases/latest/download/latest.json";
 ```
 
 `releases/latest/download/<asset>` 不是 REST API：它只是重定向到最新非草稿发布的资源，没有速率限制。
@@ -215,9 +215,10 @@ REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况�
 - `.github/workflows/release.yml` —— `release` job 把它生成到 `dist/latest.json`，是六个归档包之外
   **唯一**的额外资源（更新日志仍留在仓库中，因此发布页保持为下载列表）；随后
   `softprops/action-gh-release` 照旧上传 `dist/*`。
-- `sync-cnb.yml` 把默认分支与 tag 推到 CNB 仓库（凭据是 environment `CNB_TOKEN` 里的密文），出包交给
-  CNB 自己的 `.cnb.yml`；`publish-cnb-manifest` job 再把清单提交回默认分支的 `latest.json`，CNB 更新源
-  因此不必等 CNB 构建完才认得新版本（release 资源仍只由 GitHub 提供）。
+- `sync-cnb.yml` 把默认分支与 tag 推到 CNB 仓库（凭据是 environment `CNB_TOKEN` 里的密文），仓根的
+  `.cnb.yml` 在 `v*` tag 上补编 Linux x64 包并落一个 CNB Release（同一个 `latest.json` 由
+  `tools/release/make-manifest.mjs` 生成），因此 CNB 更新源在 CNB 那条腿跑完后就能立住，且不需要
+  GitHub 往 CNB 推 release 资源。
 
 ## 4. 边界情况与应对措施
 

@@ -1,8 +1,7 @@
 # CNB 侧发布：只出 Linux x64 产物，作为国内可达下载源。
 #
-# Windows / macOS 的原生工具链只能在对应系统出包，仍由 GitHub CI 负责；这里补 Linux 腿，顺带把
-# tag 落成 CNB 上的 Release。更新清单不由这里生成：GitHub 的 release.yml 会把它提交回默认分支，
-# 客户端选 CNB 更新源时读那份（见 docs/update-sources.md）。
+# Windows / macOS 的原生工具链只能在对应系统出包，仍由 GitHub CI 负责；这里补 Linux 腿，并把 tag
+# 落成 CNB 上的 Release，附件里带同一份 schema-1 清单（下载地址指向 CNB 自己的 release）。
 #
 # 注意：tag_push 用的是「tag 本身那份代码」的配置，新流水线要下一次打 tag 才生效。
 
@@ -25,7 +24,16 @@
           script: |
             mkdir -p dist stage/DbGlass
             cp target/release/DbGlass stage/DbGlass/
-            tar -czf dist/DbGlass-linux-x64.tar.gz -C stage/DbGlass .
+            tar -czf "dist/DbGlass-${CNB_BRANCH#v}-linux-x64.tar.gz" -C stage/DbGlass .
+        - name: 生成清单
+          image: node:20-bookworm-slim
+          script: |
+            node tools/release/make-manifest.mjs \
+              --dir dist \
+              --tag "$CNB_BRANCH" \
+              --version "${CNB_BRANCH#v}" \
+              --base-url "https://cnb.cool/absln/dbglass/-/releases/download/$CNB_BRANCH/" \
+              --out dist/latest.json
         - name: 建 Release
           type: git:release
           options:
@@ -35,4 +43,5 @@
           image: cnbcool/attachments:latest
           settings:
             attachments:
-              - "./dist/DbGlass-linux-x64.tar.gz"
+              - "./dist/DbGlass-${CNB_BRANCH#v}-linux-x64.tar.gz"
+              - "./dist/latest.json"

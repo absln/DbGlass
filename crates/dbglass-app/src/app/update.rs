@@ -29,12 +29,13 @@ const REPO_NAME: &str = "dbglass";
 /// The CNB mirror of the repository (see `docs/update-sources.md`).
 const CNB_REPO: &str = "absln/dbglass";
 
-/// Stable manifest URLs. GitHub's `releases/latest/download/<file>` is a plain redirect to the
-/// newest release's asset — not the REST API, so checking never consumes the 60/hour quota. CNB
-/// mirrors the repository, so it serves the manifest the release job commits to the default branch.
+/// Stable manifest URLs. `releases/latest/download/<file>` is a plain redirect to the newest
+/// release's asset — not the REST API — so checking consumes no quota. CNB's `.cnb.yml` publishes its
+/// own Release per tag, and that manifest lists cnb.cool download URLs.
 const GITHUB_MANIFEST: &str =
     "https://github.com/absln/dbglass/releases/latest/download/latest.json";
-const CNB_MANIFEST: &str = "https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json";
+const CNB_MANIFEST: &str =
+    "https://cnb.cool/absln/dbglass/-/releases/latest/download/latest.json";
 
 /// How long a manifest fetch may take before the next source is tried.
 const UPDATE_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
