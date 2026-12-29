@@ -4,6 +4,17 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.1] - 2026-12-29
+
+### 变更
+
+- 连接导入导出收敛为单一 JSON 格式：导出一律是 `dbglass-connections.json`，导入不再支持 Navicat
+  `.ncx` 与 DBX。
+
+### 修复
+
+- 发布：补齐 1.0.0 缺失的 macOS x64 包，并让更新清单跟上（1.0.0 的清单因发布作业失败未提交）。
+
 ## [1.0.0] - 2026-12-29
 
 ### 变更
