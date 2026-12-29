@@ -372,3 +372,48 @@ jobs:
             fi
           done
           exit "$missing"
+
+  # CNB mirrors the repository's branches, so the app's CNB update source reads the manifest as a
+  # plain file on the default branch (`https://cnb.cool/absln/dbglass/-/git/raw/main/latest.json`).
+  # It is committed back on every release, in its own job based on the default branch instead of on
+  # the tag: pushing the tag's commit to the branch is a non-fast-forward whenever a later commit has
+  # landed on it, which failed the whole release job (v0.1.29).
+  publish-cnb-manifest:
+    name: Publish latest.json
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: DbGlass-*
+          path: dist
+          merge-multiple: true
+
+      - name: Regenerate and commit the manifest
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          node tools/release/make-manifest.mjs \
+            --dir dist \
+            --tag "${GITHUB_REF_NAME}" \
+            --version "$version" \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
+            --out latest.json
+          git config user.name  'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add latest.json
+          if git diff --cached --quiet; then
+            echo 'latest.json unchanged'
+          else
+            git commit -m "chore: update latest.json for ${GITHUB_REF_NAME}"
+            git push origin "HEAD:${{ github.event.repository.default_branch }}"
+          fi
+
