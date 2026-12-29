@@ -2,38 +2,38 @@
   "schema": 1,
   "releases": [
     {
-      "version": "0.1.31",
-      "date": "2026-12-28T07:18:35Z",
+      "version": "1.0.1",
+      "date": "2026-12-29T10:00:09Z",
       "assets": [
         {
-          "name": "DbGlass-0.1.31-linux-arm64.tar.gz",
-          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.31/DbGlass-0.1.31-linux-arm64.tar.gz",
-          "digest": "sha256:32686f1513d09bd76a60cdd5cdf718af4dda9f1de0d95e7629e1825fbe2c9ab5"
+          "name": "DbGlass-1.0.1-linux-arm64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.1/DbGlass-1.0.1-linux-arm64.tar.gz",
+          "digest": "sha256:282ffec3470004558945c23a70791fd84a66569a9e442902aa4812648e7bf31c"
         },
         {
-          "name": "DbGlass-0.1.31-linux-x64.tar.gz",
-          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.31/DbGlass-0.1.31-linux-x64.tar.gz",
-          "digest": "sha256:66a06222124956079fb069370630569dae78d355752bcac3597c8d5a087bca74"
+          "name": "DbGlass-1.0.1-linux-x64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.1/DbGlass-1.0.1-linux-x64.tar.gz",
+          "digest": "sha256:38082a5eeccb9405276e5a4a3bd95ed88ed3c3cf13bcd5d9a49965a229302ca7"
         },
         {
-          "name": "DbGlass-0.1.31-macos-arm64.tar.gz",
-          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.31/DbGlass-0.1.31-macos-arm64.tar.gz",
-          "digest": "sha256:0ad3b0039b28de1786e9942b2970b5756c2ba2b60e62bf7e71e022e3e2adb352"
+          "name": "DbGlass-1.0.1-macos-arm64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.1/DbGlass-1.0.1-macos-arm64.tar.gz",
+          "digest": "sha256:eba1d8c88aeaba0ddc5700bc7882e4a1b01fd8fc9c2f5ffd4bdea2b30aa2d8c7"
         },
         {
-          "name": "DbGlass-0.1.31-macos-x64.tar.gz",
-          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.31/DbGlass-0.1.31-macos-x64.tar.gz",
-          "digest": "sha256:b6f30cbcfd83125016937f85fed2257b8fbf376a1b03d42739d8062064041182"
+          "name": "DbGlass-1.0.1-macos-x64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.1/DbGlass-1.0.1-macos-x64.tar.gz",
+          "digest": "sha256:88d814e5bf1ef33c18df37c65d7dc19682c58c944a372f2bfafa1c3b0e4c57bf"
         },
         {
-          "name": "DbGlass-0.1.31-windows-arm64.zip",
-          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.31/DbGlass-0.1.31-windows-arm64.zip",
-          "digest": "sha256:d74f1910397583e9df165a720c56d027a65615202ba539a3fad01cdc86538536"
+          "name": "DbGlass-1.0.1-windows-arm64.zip",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.1/DbGlass-1.0.1-windows-arm64.zip",
+          "digest": "sha256:083e3f57ad10c60955f53ae1474c0882a78a166e831e085c14248ec3dbd86954"
         },
         {
-          "name": "DbGlass-0.1.31-windows-x64.zip",
-          "url": "https://github.com/absln/DbGlass/releases/download/v0.1.31/DbGlass-0.1.31-windows-x64.zip",
-          "digest": "sha256:612932884782811b95f688469e3774c2b5f884b2e95225bcb54d90537822db6b"
+          "name": "DbGlass-1.0.1-windows-x64.zip",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.1/DbGlass-1.0.1-windows-x64.zip",
+          "digest": "sha256:ea1d4816a21e27ff261f4b88a2e2d45b9fb7cc65a35d45cc1405a287f84840a8"
         }
       ]
     }
