@@ -145,16 +145,7 @@ parquet = "58.4.2"
 encoding_rs = "0.8"
 dtparse = "2"
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
-# Connection import/export. DbGlass's own `.rgc` and DBX's plain export are JSON (serde_json);
-# Navicat's `.ncx` is XML with the password stored as AES-128-CBC (the same scheme DBX reads).
-# `aes`/`cbc`/`hex`/`quick-xml` were already in the lock file as transitive dependencies, so this
-# adds no new crates to the tree.
-quick-xml = "0.41"
-aes = "0.8"
-cbc = { version = "0.1", features = ["alloc", "block-padding"] }
-# Navicat 11 `.ncx` passwords use Blowfish; Navicat 12+ use AES-128-CBC (above).
-blowfish = "0.10"
-hex = "0.4"
+# Connection import/export: one JSON bundle (serde_json).
 # GitHub-Releases self-update: detection, download of the portable archive for the running target,
 # in-place replacement and relaunch. Uses ureq (blocking, rustls) instead of the default reqwest
 # client to keep the dependency tree small.

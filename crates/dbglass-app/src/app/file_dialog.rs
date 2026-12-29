@@ -2,7 +2,7 @@
 //!
 //! macOS has no filename-extension matching for `NSOpenPanel`: each extension handed to `rfd` is
 //! resolved through LaunchServices into a uniform type identifier, and an extension no installed
-//! app declares (`.db`, `.sqlite`, `.sql`, `.rgc`, `.ncx`, ...) has no identifier to match. The
+//! app declares (`.db`, `.sqlite`, `.sql`, ...) has no identifier to match. The
 //! panel runs out of process, so it then enables no file at all — every SQLite database, script
 //! file and connection bundle came up greyed out and unselectable (issue #36). Windows and Linux
 //! compare the extension literally, so the filter keeps its value there and stays.

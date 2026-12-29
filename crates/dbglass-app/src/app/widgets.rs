@@ -373,7 +373,7 @@ impl AppView {
                         t!("connection.disconnect").to_string(),
                     )
                 });
-                items = items.child(self.import_connections_menu_item(window, cx));
+                items = items.child(self.import_connections_menu_item(cx));
                 items = items.child(if deletable {
                     self.context_item(
                         "tree-sel-delete",
@@ -417,13 +417,12 @@ impl AppView {
                         }),
                     ))
                     .child(PopupMenuItem::separator())
-                    .child(self.import_connections_menu_item(window, cx))
+                    .child(self.import_connections_menu_item(cx))
                     .child(self.context_item(
                         "tree-export-connections",
                         t!("connection.export_connection").to_string(),
                         cx.listener(move |this, _event, _window, cx| {
                             this.context_menu = None;
-                            this.import_submenu = false;
                             this.open_export_connections_window(cx);
                         }),
                     ))
@@ -2129,25 +2128,6 @@ impl AppView {
         self.tab_menu_key = Some(target);
         self.tab_menu_view = Some(view);
         self.tab_menu_sub = Some(subscription);
-    }
-
-    /// Wraps a submenu trigger row so its window-space rectangle can be recorded into the
-    /// submenu's [`SubmenuZone`]. `on_children_prepainted` reports an element's *children*, so only
-    /// a wrapper whose sole child is the row yields the row's own bounds — which the flyout's hover
-    /// handling needs, because the flyout occludes the row's hover state.
-    pub(super) fn submenu_row(
-        &self,
-        row: impl IntoElement,
-        zone: Rc<RefCell<SubmenuZone>>,
-    ) -> impl IntoElement {
-        div()
-            .w_full()
-            .on_children_prepainted(move |bounds, _window, _cx| {
-                if let Some(row) = bounds.first() {
-                    zone.borrow_mut().row = Some(*row);
-                }
-            })
-            .child(row)
     }
 
     /// A row of a hand-drawn dropdown (the New Connection engine menu, log copy menu, ...). The

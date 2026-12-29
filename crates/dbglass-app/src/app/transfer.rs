@@ -1,125 +1,64 @@
-//! Connection import/export: the 导入连接 submenu, the import file picker and the 导出连接 dialog.
+//! Connection import/export: the 导入连接 item, the import file picker and the 导出连接 dialog.
 //!
-//! The file formats themselves live in `dbglass_config::transfer`; this module only maps their
-//! entries onto this app (`ConnectionProfile` + the encrypted secret store) and drives the UI.
+//! The file format itself lives in `dbglass_config::transfer`; this module only maps its entries
+//! onto this app (`ConnectionProfile` + the encrypted secret store) and drives the UI.
 
 use std::collections::HashSet;
 
 use super::file_dialog::open_dialog;
 use super::*;
 use crate::form::now_nanos;
-use dbglass_config::transfer::{self, ParsedConnections, SourceFormat, TransferConnection};
-
-/// Which external format the 导入连接 submenu entry chose.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ConnectionImportKind {
-    DbGlass,
-    Navicat,
-    Dbx,
-}
-
-impl ConnectionImportKind {
-    fn source_format(self) -> SourceFormat {
-        match self {
-            ConnectionImportKind::DbGlass => SourceFormat::DbGlass,
-            ConnectionImportKind::Navicat => SourceFormat::Navicat,
-            ConnectionImportKind::Dbx => SourceFormat::Dbx,
-        }
-    }
-
-    /// The i18n key of both the submenu label and the picker's title.
-    fn label_key(self) -> &'static str {
-        match self {
-            ConnectionImportKind::DbGlass => "connection.import_dbglass",
-            ConnectionImportKind::Navicat => "connection.import_navicat",
-            ConnectionImportKind::Dbx => "connection.import_dbx",
-        }
-    }
-
-    /// The picker's filter name and the extensions it shows.
-    fn filter(self) -> (&'static str, &'static [&'static str]) {
-        match self {
-            ConnectionImportKind::DbGlass => ("DbGlass", &["rgc"]),
-            ConnectionImportKind::Navicat => ("Navicat", &["ncx"]),
-            ConnectionImportKind::Dbx => ("DBX", &["json", "dbx"]),
-        }
-    }
-}
+use dbglass_config::transfer::{self, ParsedConnections, TransferConnection};
 
 impl AppView {
     // ----- import ------------------------------------------------------------------------------
 
-    /// Open the native file picker for `kind`, then parse and import the chosen file. The picker
-    /// runs on rfd's own thread (never gpui's), and the file is read on tokio's blocking pool.
-    pub(super) fn start_connection_import(
-        &mut self,
-        kind: ConnectionImportKind,
-        cx: &mut Context<'_, Self>,
-    ) {
+    /// Open the native file picker, then parse and import the chosen file. The picker runs on rfd's
+    /// own thread (never gpui's), and the file is read on tokio's blocking pool.
+    pub(super) fn start_connection_import(&mut self, cx: &mut Context<'_, Self>) {
         self.connect_menu_open = false;
         self.context_menu = None;
-        self.import_submenu = false;
-        let (filter_name, extensions) = kind.filter();
-        let title = t!(kind.label_key()).to_string();
+        let title = t!("connection.import_connection").to_string();
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let Some(handle) = open_dialog(title, filter_name, extensions)
-                .pick_file()
-                .await
-            else {
+            let Some(handle) = open_dialog(title, "JSON", &["json"]).pick_file().await else {
                 return;
             };
             let path = handle.path().to_path_buf();
             let read = runtime
-                .spawn_blocking(move || std::fs::read_to_string(&path))
+                .spawn_blocking(move || std::fs::read_to_string(path))
                 .await;
-            let content = match read {
-                Ok(Ok(content)) => content,
-                Ok(Err(error)) => {
-                    let message =
-                        t!("connection.import_failed", error = error.to_string()).to_string();
-                    let _ = this.update(cx, move |app, cx| {
-                        app.error_dialog = Some(message.clone());
-                        cx.notify();
-                    });
-                    return;
-                }
-                Err(error) => {
-                    let message =
-                        t!("connection.import_failed", error = error.to_string()).to_string();
-                    let _ = this.update(cx, move |app, cx| {
-                        app.error_dialog = Some(message.clone());
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
             let _ = this.update(cx, move |app, cx| {
-                app.finish_connection_import(kind, &content, cx)
+                let content = match read {
+                    Ok(Ok(content)) => content,
+                    Ok(Err(error)) => {
+                        return app.show_import_error(error.to_string(), cx);
+                    }
+                    Err(error) => {
+                        return app.show_import_error(error.to_string(), cx);
+                    }
+                };
+                app.finish_connection_import(&content, cx)
             });
         })
         .detach();
     }
 
-    fn finish_connection_import(
-        &mut self,
-        kind: ConnectionImportKind,
-        content: &str,
-        cx: &mut Context<'_, Self>,
-    ) {
-        match transfer::parse(content, kind.source_format()) {
+    fn show_import_error(&mut self, error: String, cx: &mut Context<'_, Self>) {
+        self.error_dialog = Some(t!("connection.import_failed", error = error).to_string());
+        cx.notify();
+    }
+
+    fn finish_connection_import(&mut self, content: &str, cx: &mut Context<'_, Self>) {
+        match transfer::parse(content) {
             Ok(parsed) => self.apply_imported_connections(parsed, cx),
-            Err(error) => {
-                self.error_dialog =
-                    Some(t!("connection.import_failed", error = error.to_string()).to_string());
-                cx.notify();
-            }
+            Err(error) => self.show_import_error(error.to_string(), cx),
         }
     }
 
-    /// Turn parsed transfer entries into live, disconnected connections and persist them. Entries
-    /// whose engine is not registered (or that the parser skipped) are counted and reported, and a
-    /// file that carried a tree layout restores its groups and ordering.
+    /// Turn parsed entries into live, disconnected connections and persist them. Entries whose
+    /// engine is not registered are counted and reported, and a carried tree layout restores the
+    /// groups and ordering.
     fn apply_imported_connections(
         &mut self,
         parsed: ParsedConnections,
@@ -128,7 +67,6 @@ impl AppView {
         let ParsedConnections {
             connections,
             groups,
-            skipped,
             passwords_failed,
         } = parsed;
         let mut names: HashSet<String> = self
@@ -137,7 +75,7 @@ impl AppView {
             .map(|node| node.profile.name.clone())
             .collect();
         let mut imported = 0usize;
-        let mut unsupported = skipped;
+        let mut unsupported = 0usize;
         // Source profile id -> freshly generated id, so a carried tree layout can be remapped.
         let mut id_map: BTreeMap<String, String> = BTreeMap::new();
         let mut created: Vec<String> = Vec::new();
@@ -397,7 +335,7 @@ impl AppView {
         cx.spawn_in(window, async move |this, cx| {
             let mut dialog = rfd::AsyncFileDialog::new()
                 .set_title(title)
-                .add_filter("DbGlass", &["rgc"]);
+                .add_filter("JSON", &["json"]);
             if !directory.is_empty() {
                 dialog = dialog.set_directory(&directory);
             }
@@ -707,154 +645,22 @@ impl AppView {
             ))
     }
 
-    // ----- the 导入连接 submenu ----------------------------------------------------------------
+    // ----- 导入连接 ---------------------------------------------------------------------------
 
-    /// The 导入连接 row (a submenu trigger): a right-hand flyout with the three formats. Shared by
-    /// the New Connection dropdown and the connection tree's blank-area menu.
-    pub(super) fn import_connections_submenu_item(
-        &self,
-        cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement {
-        let theme = self.theme;
-        let open = self.import_submenu;
-        let zone = self.import_zone.clone();
-        let bounds_slot = self.import_zone.clone();
-        let mut base = div()
-            .relative()
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(26.0))
-            .px_3()
-            .gap_1()
-            .text_size(px(12.5));
-        if open {
-            base = base.on_children_prepainted(move |bounds, _window, _cx| {
-                bounds_slot.borrow_mut().flyout = bounds.last().copied();
-            });
-        } else {
-            bounds_slot.borrow_mut().flyout = None;
-        }
-        let row = base
-            .id("import-connections")
-            .cursor_pointer()
-            .hover(move |style| {
-                style
-                    .bg(rgb(theme.tree_hover_bg))
-                    .text_color(rgb(theme.tree_selected_text))
-            })
-            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                // Open on hover, and close again once the pointer leaves the row and its flyout.
-                if zone.borrow().stays_open(*hovered, window) {
-                    if !this.import_submenu {
-                        this.import_submenu = true;
-                        cx.notify();
-                    }
-                } else if this.import_submenu {
-                    this.import_submenu = false;
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.import_submenu = true;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(t!("connection.import_connection").to_string()),
-            )
-            .child(
-                svg()
-                    .path("icons/chevron-right.svg")
-                    .w(px(12.0))
-                    .h(px(12.0))
-                    .flex_none()
-                    .text_color(rgb(theme.text_muted)),
-            );
-        let row = if open {
-            row.child(self.import_connections_flyout(theme, cx))
-        } else {
-            row
-        };
-        self.submenu_row(row, self.import_zone.clone())
+    /// The 导入连接 row. Shared by the New Connection dropdown and the connection tree's blank-area
+    /// menu.
+    pub(super) fn import_connections_item(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.menu_row(
+            "connect-import-connections",
+            t!("connection.import_connection").to_string(),
+            cx.listener(|this, _event, _window, cx| this.start_connection_import(cx)),
+        )
     }
 
-    /// The same 导入连接 submenu as a kit `PopupMenu` item, for the context menus. The New
-    /// Connection dropdown still uses [`Self::import_connections_submenu_item`]'s custom row.
-    pub(super) fn import_connections_menu_item(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> PopupMenuItem {
-        let entries = [
-            ConnectionImportKind::DbGlass,
-            ConnectionImportKind::Navicat,
-            ConnectionImportKind::Dbx,
-        ];
-        let mut items = Vec::new();
-        for kind in entries {
-            items.push(
-                PopupMenuItem::new(t!(kind.label_key()).to_string()).on_click(cx.listener(
-                    move |this, _event, _window, cx| this.start_connection_import(kind, cx),
-                )),
-            );
-        }
-        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
-            let mut menu = menu.min_w(px(200.0));
-            for item in items {
-                menu = menu.item(item);
-            }
-            menu
-        });
-        PopupMenuItem::submenu(t!("connection.import_connection").to_string(), menu)
-    }
-
-    fn import_connections_flyout(&self, theme: Theme, cx: &mut Context<'_, Self>) -> AnyElement {
-        let entries = [
-            ("import-connections-dbglass", ConnectionImportKind::DbGlass),
-            ("import-connections-navicat", ConnectionImportKind::Navicat),
-            ("import-connections-dbx", ConnectionImportKind::Dbx),
-        ];
-        let zone = self.import_zone.clone();
-        let mut flyout = ui::popup_panel(theme)
-            // Abut the trigger row so the pointer never crosses a gap on its way to the flyout.
-            .left(relative(1.0))
-            .top(px(0.0))
-            .w(px(200.0))
-            .p_0p5()
-            .id("import-connections-flyout")
-            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                if !zone.borrow().stays_open(*hovered, window) && this.import_submenu {
-                    this.import_submenu = false;
-                    cx.notify();
-                }
-            }));
-        for (id, kind) in entries {
-            flyout = flyout.child(
-                div()
-                    .id(id)
-                    .flex()
-                    .items_center()
-                    .w_full()
-                    .h(px(26.0))
-                    .px_3()
-                    .text_size(px(12.5))
-                    .cursor_pointer()
-                    .hover(move |style| {
-                        style
-                            .bg(rgb(theme.tree_hover_bg))
-                            .text_color(rgb(theme.tree_selected_text))
-                    })
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.start_connection_import(kind, cx);
-                    }))
-                    .child(t!(kind.label_key()).to_string()),
-            );
-        }
-        flyout.into_any_element()
+    /// The same 导入连接 entry as a kit `PopupMenu` item, for the context menus.
+    pub(super) fn import_connections_menu_item(&self, cx: &mut Context<'_, Self>) -> PopupMenuItem {
+        PopupMenuItem::new(t!("connection.import_connection").to_string())
+            .on_click(cx.listener(|this, _event, _window, cx| this.start_connection_import(cx)))
     }
 }
 

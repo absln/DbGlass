@@ -212,9 +212,8 @@ not a later refactor.
   `latin1` and the server returns `?` for non-Latin text.
 - `crates/dbglass-config` — versioned settings/profiles plus encrypted secret storage in the
   OS config dir (`connections.json`, `settings.json`, `secrets.json`). Its `transfer` module owns
-  connection import/export: the DbGlass `.rgc` bundle, the Navicat `.ncx` reader (XML plus the
-  `libcckeylibcckey` AES-128-CBC password scheme DBX also reads) and the DBX plain-JSON reader,
-  all mapped onto a common `TransferConnection`. `ConfigStore::new` honours
+  connection import/export: one JSON bundle (`format: "dbglass-connections"`) mapped onto a common
+  `TransferConnection`. `ConfigStore::new` honours
   `DBGLASS_CONFIG_DIR` (tests/portable installs) and `with_root` builds one at an
   explicit directory.
 - `crates/dbglass-app` — GPUI binary `DbGlass`: `src/app/` is the view/render layer, split
@@ -1082,24 +1081,20 @@ shadcn chrome described above. Implemented today:
     groups nest arbitrarily and a group cannot be dropped into its own descendant.
 
 15. Connection import/export (`config::transfer` + `app/transfer.rs`): the New Connection dropdown
-    and the connection tree's blank-area menu end with a separator, then 导入连接 (a submenu with
-    导入DbGlass 连接 / 导入Navicat 连接 / 导入DBX 连接) and 导出连接. Each import entry opens a
-    native picker pre-filtered by its extension (`.rgc` / `.ncx` / `.json`|`.dbx`), parses on
-    tokio's blocking pool, and adds the connections straight to the tree (deduplicated names,
-    passwords written to the encrypted store, unsupported engines and undecryptable passwords
-    counted and reported) — there is no preview step. A `.rgc` also carries the connection tree's
-    `groups` (plus each connection's profile id) so an import restores the groups and the order;
-    other formats import flat. Navicat passwords are decrypted with the right scheme for the file:
-    v2 (AES-128-CBC, `libcckeylibcckey` / `libcciv libcciv `, Navicat 12+) when the hex decodes to
-    whole 16-byte blocks, else v1 (Blowfish, Navicat 11). 导出连接 opens a separate OS window (like
-    the export/import wizards, since the save picker must not run on gpui's event thread): a
-    checkable connection list with 全选/取消全选 and 导出密码. 确定 opens the native save dialog
-    (defaulting to `dbglass-connections.rgc` on the desktop), and the window closes once the file
-    is written. When 导出密码 is ticked the passwords are written **encrypted** (XChaCha20-Poly1305
-    under a fixed built-in key, `password_protection: "builtin"`) rather than as plaintext; unchecked
-    the file carries no password but still imports. All six engines are read (MySQL/MariaDB,
-    PostgreSQL, SQLite, SQL Server, Oracle, ODBC); Navicat/DBX Oracle service-vs-SID and SSH tunnels
-    are mapped, and an absent port falls back to the engine default.
+    and the connection tree's blank-area menu end with a separator, then 导入连接 and 导出连接.
+    Both use the app's own JSON bundle (`format: "dbglass-connections"`); 导入连接 opens a native
+    `.json` picker, parses on tokio's blocking pool, and adds the connections straight to the tree
+    (deduplicated names, passwords written to the encrypted store, unsupported engines and
+    undecryptable passwords counted and reported) — there is no preview step. The bundle carries the
+    connection tree's `groups` (plus each connection's profile id) so an import restores the groups
+    and the order. 导出连接 opens a separate OS window (like the export/import wizards, since the
+    save picker must not run on gpui's event thread): a checkable connection list with 全选/取消全选
+    and 导出密码. 确定 opens the native save dialog (defaulting to `dbglass-connections.json` on the
+    desktop), and the window closes once the file is written. When 导出密码 is ticked the passwords
+    are written **encrypted** (XChaCha20-Poly1305 under a fixed built-in key,
+    `password_protection: "builtin"`) rather than as plaintext; unchecked the file carries no
+    password but still imports. All six engines are read (MySQL/MariaDB, PostgreSQL, SQLite,
+    SQL Server, Oracle, ODBC), and an absent port falls back to the engine default.
 
 16. Grid field presentation (`app/grid_fields.rs` + `app/options.rs` + `session.rs::GridFieldLayout`):
     the table grid's toolbar shows the 字段筛选 item (labelled 字段) right after 查找, before 导入 /

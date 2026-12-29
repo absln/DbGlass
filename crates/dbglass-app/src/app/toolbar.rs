@@ -218,7 +218,6 @@ impl AppView {
                 cx.listener(|this, _event, _window, cx| {
                     this.connect_menu_open = !this.connect_menu_open;
                     this.theme_menu_open = false;
-                    this.import_submenu = false;
                     // A toolbar-initiated New Connection is never filed under a group.
                     this.connect_menu_group = None;
                     this.pending_group = None;
@@ -329,32 +328,24 @@ impl AppView {
         ui::popup_panel(theme)
             .left(anchor.x)
             .top(anchor.y + px(2.0))
-            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                // The 导入连接 flyout overflows past this panel, so a click on it also reads as
-                // "outside" here; keep the menu alive when the click is on the flyout.
-                let on_flyout = this.import_zone.borrow().contains(&event.position);
-                if on_flyout {
-                    return;
-                }
+            .on_mouse_down_out(cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
                 this.connect_menu_open = false;
-                this.import_submenu = false;
                 cx.notify();
             }))
             .child(items)
     }
 
-    /// The New Connection dropdown's trailing group: 导入连接 (a submenu) and 导出连接.
+    /// The New Connection dropdown's trailing group: 导入连接 and 导出连接.
     fn connect_menu_transfer_items(&self, mut items: Div, cx: &mut Context<'_, Self>) -> Div {
         let theme = self.theme;
         items = items
             .child(div().h(px(1.0)).my_1().bg(rgb(theme.border)))
-            .child(self.import_connections_submenu_item(cx))
+            .child(self.import_connections_item(cx))
             .child(self.menu_row(
                 "connect-export-connections",
                 t!("connection.export_connection").to_string(),
                 cx.listener(|this, _event, _window, cx| {
                     this.connect_menu_open = false;
-                    this.import_submenu = false;
                     this.open_export_connections_window(cx);
                 }),
             ));

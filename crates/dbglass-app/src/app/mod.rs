@@ -1693,38 +1693,6 @@ struct TabMenu {
     position: Point<Pixels>,
 }
 
-/// The window-space rectangles that keep an open submenu flyout (颜色, 管理分组, 转储 SQL 文件,
-/// 导入连接) alive: the row that opened it and the flyout drawn beside that row.
-///
-/// A `popup_panel` occludes what is behind it, so the moment the pointer crosses from the trigger
-/// row onto the flyout the row reports `hovered = false` — the row alone therefore cannot tell
-/// "the pointer is on my flyout" from "the pointer left the menu", and the flyout used to stay up
-/// until the whole menu was dismissed. Both rectangles together answer that question:
-/// [`SubmenuZone::stays_open`] keeps the flyout up while the pointer is inside either one — they
-/// abut, so the pair is one contiguous zone — and it closes as soon as the pointer leaves both.
-#[derive(Clone, Copy, Default)]
-struct SubmenuZone {
-    /// The trigger row, recorded by a wrapper around it (a row's own bounds are not observable).
-    row: Option<Bounds<Pixels>>,
-    /// The flyout, the trigger row's last child, so its bounds are the ones that overflow the menu.
-    flyout: Option<Bounds<Pixels>>,
-}
-
-impl SubmenuZone {
-    /// Whether `position` is inside the trigger row or the flyout.
-    fn contains(&self, position: &Point<Pixels>) -> bool {
-        self.row.is_some_and(|bounds| bounds.contains(position))
-            || self.flyout.is_some_and(|bounds| bounds.contains(position))
-    }
-
-    /// Whether the submenu stays open after its trigger row or its flyout reported `hovered`.
-    /// Either element reports `false` while the pointer is on the other one (the flyout occludes
-    /// the row), so the zone is what decides.
-    fn stays_open(&self, hovered: bool, window: &Window) -> bool {
-        hovered || self.contains(&window.mouse_position())
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DbTab {
     General,
@@ -2697,10 +2665,6 @@ pub struct AppView {
     dump_dialog: Option<DumpSqlDialog>,
     /// The open "Run SQL File" dialog, if any.
     run_sql_dialog: Option<RunSqlDialog>,
-    /// Whether the 导入连接 submenu (in the New Connection dropdown and the tree's blank menu) is
-    /// open, and the zone of its flyout.
-    import_submenu: bool,
-    import_zone: Rc<RefCell<SubmenuZone>>,
     /// The configuration-name field of the "new backup" dialog.
     backup_name_input: Option<Entity<TextInput>>,
     backup_name_focus_pending: bool,
@@ -3797,8 +3761,6 @@ impl AppView {
             extract_dialog: None,
             dump_dialog: None,
             run_sql_dialog: None,
-            import_submenu: false,
-            import_zone: Rc::new(RefCell::new(SubmenuZone::default())),
             backup_name_input: None,
             backup_name_focus_pending: false,
             backup_clipboard: None,
