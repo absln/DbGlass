@@ -35,7 +35,6 @@ jobs:
             exit 1
           fi
           remote="https://cnb:${CNB_TOKEN}@cnb.cool/absln/dbglass.git"
-          # 默认分支可能是快进推送以外的状态（CNB 侧有独立提交），此时只告警不失败，tag 照推。
-          git push "$remote" "HEAD:refs/heads/master" \
-            || echo "::warning::master 未能直接推送，CNB 侧仓库可能已有独立提交"
-          git push "$remote" --tags --force
+          # CNB 的默认分支可能只放了占位内容，直接以 GitHub 历史覆盖；出包配置 `.cnb.yml` 在本仓库里。
+          git push "$remote" --force "HEAD:refs/heads/master"
+          git push "$remote" --tags
