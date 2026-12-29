@@ -215,8 +215,9 @@ REST 调用，并让 选项 → 关于 的 更新日志 在 CNB 离线的情况�
 - `.github/workflows/release.yml` —— `release` job 把它生成到 `dist/latest.json`，是六个归档包之外
   **唯一**的额外资源（更新日志仍留在仓库中，因此发布页保持为下载列表）；随后
   `softprops/action-gh-release` 照旧上传 `dist/*`。
-- `publish-cnb-manifest` job 再把同一份清单重新生成并提交回默认分支的 `latest.json`，CNB 镜像因此
-  总能读到当前版本的清单（仓库镜像负责分发，GitHub 侧不再往 CNB 推 release 资源）。
+- `sync-cnb.yml` 把默认分支与 tag 推到 CNB 仓库（凭据是 environment `CNB_TOKEN` 里的密文），出包交给
+  CNB 自己的 `.cnb.yml`；`publish-cnb-manifest` job 再把清单提交回默认分支的 `latest.json`，CNB 更新源
+  因此不必等 CNB 构建完才认得新版本（release 资源仍只由 GitHub 提供）。
 
 ## 4. 边界情况与应对措施
 

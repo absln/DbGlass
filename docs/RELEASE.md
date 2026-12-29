@@ -119,8 +119,9 @@ pwsh -File .\scripts\release.ps1 -Push
 
 ## 镜像
 
-- **CNB**：GitHub 侧不再推送 release 资源。`publish-cnb-manifest` 作业把 `latest.json` 提交回默认分支，
-  镜像仓库（`cnb.cool/absln/dbglass`）因此总能读到当前版本的清单；GitHub 的 release 始终是权威版本。
+- **CNB**：`sync-cnb.yml` 只把代码与 tag 推到 `cnb.cool/absln/dbglass`（凭据是 environment
+  `CNB_TOKEN` 里的密文），出包交给 CNB 自己的 `.cnb.yml`；release 资源仍只由 GitHub 提供。
+  `publish-cnb-manifest` 作业另外把 `latest.json` 提交回默认分支，CNB 更新源因此总能读到当前版本。
   构建与部署配置见 <https://docs.cnb.cool/en/build/deploy.html>。
 
 ## 本地与 CI 必须同构
