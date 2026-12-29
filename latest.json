@@ -3,8 +3,23 @@
   "releases": [
     {
       "version": "1.0.2",
-      "date": "2026-12-29T10:54:00Z",
+      "date": "2026-12-29T10:54:29Z",
       "assets": [
+        {
+          "name": "DbGlass-1.0.2-linux-arm64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-linux-arm64.tar.gz",
+          "digest": "sha256:5c86dda196441d50880327ce93376381a4740fe467b68fe76db0ea4b0b09f642"
+        },
+        {
+          "name": "DbGlass-1.0.2-linux-x64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-linux-x64.tar.gz",
+          "digest": "sha256:86f224dfb3815d59173e980ce31af55ca2607fddd21185e67c4efd7acd9b00ab"
+        },
+        {
+          "name": "DbGlass-1.0.2-macos-arm64.tar.gz",
+          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-macos-arm64.tar.gz",
+          "digest": "sha256:4c0002dcd0f706dd131116e5a71fa42c61a9b2ef19ac54b4585ade02c79d4df6"
+        },
         {
           "name": "DbGlass-1.0.2-windows-arm64.zip",
           "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-windows-arm64.zip",
