@@ -37,6 +37,10 @@
 # security scanner objects. The tag's version must equal the workspace `Cargo.toml` version,
 # otherwise the release job fails — the app reports its own `CARGO_PKG_VERSION` to the updater,
 # so a mismatch would make it miss or mis-install updates.
+#
+# Publishing runs in three stages — Windows, then Linux, then macOS — and each stage commits the
+# manifest back to the default branch as soon as its archives exist, so a Windows user does not wait
+# for the macOS legs (one macOS runner, two architectures, serialised).
 name: Release
 
 on:
@@ -92,17 +96,10 @@ jobs:
           name: upx-tools
           path: upx-tool
 
-  build:
+  build-win:
     name: Build ${{ matrix.target }}
     needs: fetch-upx
     runs-on: ${{ matrix.os }}
-    # 两条 macOS 腿必须串行（2026-12 实测）：本账户同一时刻只给一台 macOS runner，两条并排
-    # 排队时后到的那条会排满 15 分钟被 GitHub 置 cancelled。矩阵里用不了 `needs:`，就把两条
-    # mac 腿塞进同一个 concurrency 组（非 mac 腿各用各的 target 当组名，互不影响）：
-    # 同组最多一个在跑、一个在等，先后拿机器。
-    concurrency:
-      group: ${{ contains(matrix.target, '-apple-darwin') && 'macos-runner' || matrix.target }}
-      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -113,20 +110,6 @@ jobs:
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             platform: windows-arm64
-          - os: macos-15
-            target: aarch64-apple-darwin
-            platform: macos-arm64
-          # Native Intel runner: cross-compiling this target on the arm64 runner fails (see the
-          # header note).
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            platform: macos-x64
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            platform: linux-x64
-          - os: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-            platform: linux-arm64
     steps:
       - uses: actions/checkout@v4
 
@@ -135,35 +118,14 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      # macOS binaries must run on macOS 12 (Monterey) and later. Both arches use the same floor;
-      # see the header note. Set before any compilation so `cc` and rustc both honour it.
-      - name: Set macOS deployment target
-        if: runner.os == 'macOS'
-        run: echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
-
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
 
-      # GPUI on Linux needs X11/Wayland/xkbcommon/fontconfig development headers at build time.
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev \
-            libx11-dev libx11-xcb-dev libxcb1-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
-            libfontconfig1-dev libfreetype6-dev \
-            libxcursor-dev \
-            pkg-config
-
       # Release builds compile GPUI's HLSL shaders, which needs `fxc.exe` from the Windows SDK.
       # This also sets RUSTFLAGS path remapping.
-      - name: Prepare toolchain (Windows)
-        if: runner.os == 'Windows'
+      - name: Prepare toolchain
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -183,28 +145,16 @@ jobs:
           $remaps += "--remap-path-prefix=$env:GITHUB_WORKSPACE=/$slug"
           "RUSTFLAGS=$($remaps -join ' ')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # Panic locations embed the absolute registry/workspace paths. Rewriting them to short
-      # prefixes trims the `.rodata` string table (the Linux binary carries ~200 KB of registry
-      # paths) and makes archives build reproducibly across runner home directories. The registry
-      # hash is the stable sparse-index hash for crates.io.
-      - name: Configure path remapping (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: |
-          echo "RUSTFLAGS=--remap-path-prefix=${HOME}/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f=/cargo --remap-path-prefix=${GITHUB_WORKSPACE}=/dbglass" >> "$GITHUB_ENV"
-
       - name: Build
         run: cargo build --release --target ${{ matrix.target }} -p dbglass-app
 
-      # UPX 5.3 compresses every Linux and Windows executable. The binaries come from the
-      # `fetch-upx` job (see above).
       - name: Download UPX
         uses: actions/download-artifact@v4
         with:
           name: upx-tools
           path: upx-tool
 
-      - name: Compress with UPX (Windows)
-        if: runner.os == 'Windows'
+      - name: Compress with UPX
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -214,10 +164,81 @@ jobs:
           & $upx -t "target/${{ matrix.target }}/release/DbGlass.exe"
           if ($LASTEXITCODE -ne 0) { throw "UPX self-test failed with exit code $LASTEXITCODE" }
 
+      - name: Package
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          $name = "DbGlass-$ver-${{ matrix.platform }}.zip"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "target/${{ matrix.target }}/release/DbGlass.exe" -DestinationPath "dist/$name"
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: DbGlass-${{ matrix.platform }}
+          path: dist/DbGlass-*
+          if-no-files-found: error
+
+  build-linux:
+    name: Build ${{ matrix.target }}
+    needs: fetch-upx
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # GPUI on Linux needs X11/Wayland/xkbcommon/fontconfig development headers at build time.
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+            libfontconfig1-dev libfreetype6-dev \
+            libxcursor-dev \
+            pkg-config
+
+      # Panic locations embed the absolute registry/workspace paths. Rewriting them to short
+      # prefixes trims the `.rodata` string table (the Linux binary carries ~200 KB of registry
+      # paths) and makes archives build reproducibly across runner home directories. The registry
+      # hash is the stable sparse-index hash for crates.io.
+      - name: Configure path remapping
+        run: |
+          echo "RUSTFLAGS=--remap-path-prefix=${HOME}/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f=/cargo --remap-path-prefix=${GITHUB_WORKSPACE}=/dbglass" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }} -p dbglass-app
+
+      - name: Download UPX
+        uses: actions/download-artifact@v4
+        with:
+          name: upx-tools
+          path: upx-tool
+
       # The packer binary must match the runner, not the target: an x64 UPX runs on the x64
       # runner, an arm64 UPX on the arm64 one, and either can pack the target ELF.
-      - name: Compress with UPX (Linux)
-        if: runner.os == 'Linux'
+      - name: Compress with UPX
         shell: bash
         run: |
           set -eu
@@ -231,17 +252,69 @@ jobs:
           "$upx" --best --lzma "target/${{ matrix.target }}/release/DbGlass"
           "$upx" -t "target/${{ matrix.target }}/release/DbGlass"
 
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Package
         run: |
-          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
-          $name = "DbGlass-$ver-${{ matrix.platform }}.zip"
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "target/${{ matrix.target }}/release/DbGlass.exe" -DestinationPath "dist/$name"
+          ver="${GITHUB_REF_NAME#v}"
+          name="DbGlass-${ver}-${{ matrix.platform }}.tar.gz"
+          mkdir -p dist
+          tar -czf "dist/$name" -C "target/${{ matrix.target }}/release" DbGlass
+          ls -lh "dist/$name"
 
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: DbGlass-${{ matrix.platform }}
+          path: dist/DbGlass-*
+          if-no-files-found: error
+
+  # 两条 macOS 腿必须串行（2026-12 实测）：本账户同一时刻只给一台 macOS runner，两条并排
+  # 排队时后到的那条会排满 15 分钟被 GitHub 置 cancelled。矩阵里用不了 `needs:`，就把两条
+  # 腿塞进同一个 concurrency 组：同组最多一个在跑、一个在等，先后拿机器。
+  build-mac:
+    name: Build ${{ matrix.target }}
+    needs: fetch-upx
+    runs-on: ${{ matrix.os }}
+    concurrency:
+      group: macos-runner
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          # Native Intel runner: cross-compiling this target on the arm64 runner fails (see the
+          # header note).
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # macOS binaries must run on macOS 12 (Monterey) and later. Both arches use the same floor;
+      # see the header note. Set before any compilation so `cc` and rustc both honour it.
+      - name: Set macOS deployment target
+        run: echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Configure path remapping
+        run: |
+          echo "RUSTFLAGS=--remap-path-prefix=${HOME}/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f=/cargo --remap-path-prefix=${GITHUB_WORKSPACE}=/dbglass" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }} -p dbglass-app
+
+      - name: Package
         run: |
           set -eu
           ver="${GITHUB_REF_NAME#v}"
@@ -267,15 +340,6 @@ jobs:
           rm -rf "$app"
           ls -lh "dist/$name"
 
-      - name: Package (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          ver="${GITHUB_REF_NAME#v}"
-          name="DbGlass-${ver}-${{ matrix.platform }}.tar.gz"
-          mkdir -p dist
-          tar -czf "dist/$name" -C "target/${{ matrix.target }}/release" DbGlass
-          ls -lh "dist/$name"
-
       - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
@@ -283,88 +347,59 @@ jobs:
           path: dist/DbGlass-*
           if-no-files-found: error
 
-  release:
-    name: Publish release
-    needs: build
-    # Only publish for version tags; a manual run just produces the downloadable artifacts.
-    # `!cancelled()` keeps a single failed platform leg (Linux arm64 runner, UPX download…) from
-    # blocking the release: the manifest only lists the archives that actually made it, and the
-    # updater simply reports "no asset for this platform" for a missing one.
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+  # 三段发布：下载「到目前为止已产出」的包（后段的平台此刻还没有 artifact，自然不参与），
+  # 重算清单、上传到同一个 Release、再把清单提交回默认分支。
+  publish-win:
+    name: Publish release (windows)
+    needs: [build-win]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build-win.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      # Fail early when the tag and the workspace version disagree (they feed the updater).
-      - name: Check version matches the tag
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          cargo_version=$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml \
-            | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')
-          echo "tag=$tag cargo=$cargo_version"
-          if [ "$tag" != "$cargo_version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match the workspace version $cargo_version"
-            exit 1
-          fi
+      - uses: ./.github/actions/publish-stage
+        with:
+          pattern: DbGlass-windows*
 
-      - name: Download archives
-        uses: actions/download-artifact@v4
+  publish-linux:
+    name: Publish release (linux)
+    needs: [publish-win, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.publish-win.result == 'success' && needs.build-linux.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/publish-stage
+        with:
+          pattern: DbGlass-*
+
+  # 即便 Linux 那段失败也照发 mac：mac 用户至少能拿到自己那份。
+  publish-mac:
+    name: Publish release (macos)
+    needs: [publish-linux, build-mac]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-mac.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/publish-stage
+        with:
+          pattern: DbGlass-*
+
+  # 六平台必须一个不少。各段发布照旧，这一条只把 run 标红，缺失的包名与原因直接写在注解里
+  # （v0.1.28 就少了 macos-x64，release 仍然 success）。
+  verify-assets:
+    name: Verify assets
+    needs: [publish-mac]
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
         with:
           pattern: DbGlass-*
           path: dist
           merge-multiple: true
 
-      # The updater reads this static manifest instead of GitHub's rate-limited REST API (see
-      # `docs/update-sources.md` and `crates/dbglass-app/src/app/update.rs`). It is the only extra
-      # asset beside the six archives: 关于's 更新日志 is read from the single Chinese changelog in
-      # the repository (both sources serve it as a plain file), so the release page stays a download list.
-      - name: Build the updater manifest
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          node tools/release/make-manifest.mjs \
-            --dir dist \
-            --tag "${GITHUB_REF_NAME}" \
-            --version "$version" \
-            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
-            --out dist/latest.json
-
-      # The release body only links to the single Chinese changelog: the app reads the notes from
-      # that file in every UI language (see `crates/dbglass-app/src/app/changelog.rs`). It must
-      # document this version, or 关于 has nothing to show for a newer release.
-      - name: Build the release notes from the changelog links
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          section() {
-            awk -v want="## [$version]" '
-              index($0, want) == 1 { inside = 1 }
-              inside && /^## \[/ && index($0, want) != 1 { exit }
-              inside { print }
-            ' "$1"
-          }
-          if [ ! -f CHANGELOG.md ] || [ -z "$(section CHANGELOG.md 2>/dev/null)" ]; then
-            echo "::error::CHANGELOG.md has no section for $version — add it before tagging"
-            exit 1
-          fi
-          {
-            echo "<!-- dbglass:changelog -->"
-            echo "### 更新日志"
-            echo
-            echo "- [简体中文](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md)"
-          } > release-notes.md
-          cat release-notes.md
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          body_path: release-notes.md
-          draft: false
-          prerelease: false
-
-      # 六平台必须一个不少。上面的 `!cancelled()` 是有意的：某一腿失败也照发，用户至少能下到
-      # 有的那些；但那样「缺一个包却全绿」会静默过关（v0.1.28 就少了 macos-x64，release 仍然
-      # success）。发布照旧，这一条只把 run 标红，缺失的包名与原因直接写在注解里。
       - name: Assert every platform archive is present
         run: |
           set -euo pipefail
@@ -386,48 +421,3 @@ jobs:
             fi
           done
           exit "$missing"
-
-  # CNB mirrors the repository's branches, so the app's CNB update source reads the manifest as a
-  # plain file on the default branch (`https://cnb.cool/absln/dbglass/-/git/raw/master/latest.json`).
-  # It is committed back on every release, in its own job based on the default branch instead of on
-  # the tag: pushing the tag's commit to the branch is a non-fast-forward whenever a later commit has
-  # landed on it, which failed the whole release job (v0.1.29).
-  publish-cnb-manifest:
-    name: Publish latest.json
-    needs: release
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: DbGlass-*
-          path: dist
-          merge-multiple: true
-
-      - name: Regenerate and commit the manifest
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          node tools/release/make-manifest.mjs \
-            --dir dist \
-            --tag "${GITHUB_REF_NAME}" \
-            --version "$version" \
-            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
-            --out latest.json
-          git config user.name  'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add latest.json
-          if git diff --cached --quiet; then
-            echo 'latest.json unchanged'
-          else
-            git commit -m "chore: update latest.json for ${GITHUB_REF_NAME}"
-            git push origin "HEAD:${{ github.event.repository.default_branch }}"
-          fi
-
