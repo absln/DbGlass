@@ -161,12 +161,27 @@ jobs:
             pkg-config
 
       # Release builds compile GPUI's HLSL shaders, which needs `fxc.exe` from the Windows SDK.
-      # This also sets RUSTFLAGS path remapping; the script is shared byte-for-byte with the
-      # other two repos (see docs/RELEASE.md).
+      # This also sets RUSTFLAGS path remapping.
       - name: Prepare toolchain (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/ci/locate-fxc.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
+          $candidates = foreach ($root in @("${env:ProgramFiles(x86)}\Windows Kits\10\bin", "$env:ProgramFiles\Windows Kits\10\bin")) {
+            if (Test-Path $root) { Get-ChildItem -Path $root -Filter fxc.exe -Recurse -ErrorAction SilentlyContinue }
+          }
+          $fxc = $candidates | Where-Object { $_.FullName -match "\\$arch\\fxc\.exe$" } | Select-Object -First 1
+          if (-not $fxc) { $fxc = $candidates | Select-Object -First 1 }
+          if (-not $fxc) { throw 'fxc.exe not found in the Windows SDK' }
+          Write-Host "fxc ($arch): $($fxc.FullName)"
+          "GPUI_FXC_PATH=$($fxc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $slug = (Split-Path $env:GITHUB_WORKSPACE -Leaf).ToLower() -replace '[^a-z0-9]+', ''
+          $registry = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          $remaps = @()
+          if ($registry) { $remaps += "--remap-path-prefix=$($registry.FullName)=/cargo" }
+          $remaps += "--remap-path-prefix=$env:GITHUB_WORKSPACE=/$slug"
+          "RUSTFLAGS=$($remaps -join ' ')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # Panic locations embed the absolute registry/workspace paths. Rewriting them to short
       # prefixes trims the `.rodata` string table (the Linux binary carries ~200 KB of registry
