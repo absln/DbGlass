@@ -1,10 +1,14 @@
 name: publish stage
-description: 收集已经产出的平台包，重算更新清单并追加到 Release，同时把清单提交回默认分支。
+description: 收集已产出的平台包，重算更新清单并追加到 Release，把本段资产同步到 CNB，并把清单提交回默认分支。
 
 inputs:
   pattern:
     description: artifact 名通配；后段的平台此刻还没有 artifact，自然不会参与这一段的清单
     required: true
+  cnb_token:
+    description: CNB OpenAPI token；留空则跳过 CNB 同步，清单继续指向 GitHub
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -13,13 +17,9 @@ runs:
       shell: bash
       run: |
         tag="${GITHUB_REF_NAME#v}"
-        cargo_version=$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml \
-          | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')
+        cargo_version=$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')
         echo "tag=$tag cargo=$cargo_version"
-        if [ "$tag" != "$cargo_version" ]; then
-          echo "::error::tag $GITHUB_REF_NAME does not match the workspace version $cargo_version"
-          exit 1
-        fi
+        test "$tag" = "$cargo_version"
         {
           echo "TAG=${GITHUB_REF_NAME}"
           echo "VER=$cargo_version"
@@ -29,26 +29,20 @@ runs:
       uses: actions/download-artifact@v4
       with:
         pattern: ${{ inputs.pattern }}
-        path: dist
         merge-multiple: true
+        path: dist
 
-    # The updater reads this static manifest instead of GitHub's rate-limited REST API (see
-    # `docs/update-sources.md` and `crates/dbglass-app/src/app/update.rs`).
-    - name: Build the updater manifest
+    - name: Regenerate the manifest
       shell: bash
       run: |
         set -euo pipefail
         ls -l dist
-        node tools/release/make-manifest.mjs \
-          --dir dist \
-          --tag "$TAG" \
-          --version "$VER" \
-          --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/" \
+        node tools/release/make-manifest.mjs --dir dist --tag "$TAG" --version "$VER" \
+          --base-url "https://github.com/${{ github.repository }}/releases/download/$TAG/" \
           --out dist/latest.json
+        echo "MANIFEST=dist/latest.json" >> "$GITHUB_ENV"
 
-    # The release body only links to the single Chinese changelog: the app reads the notes from
-    # that file in every UI language (see `crates/dbglass-app/src/app/changelog.rs`). It must
-    # document this version, or 关于 has nothing to show for a newer release.
+    # 关于页的更新说明只读这份中文 changelog，缺本版本段落就发不出去。
     - name: Build the release notes from the changelog links
       shell: bash
       run: |
@@ -79,34 +73,101 @@ runs:
         draft: false
         prerelease: false
 
-    # CNB mirrors the repository's branches, so the app's CNB update source reads the manifest as a
-    # plain file on the default branch. Commit it from the branch tip rather than the tag commit:
-    # pushing the tag commit to the branch is a non-fast-forward whenever a later commit landed
-    # (v0.1.29).
+    # 国内直连 GitHub 下载慢：本段产物同时推到 CNB Release，并换一份 CNB 域名的清单给国内客户端读。
+    - name: Sync this stage to CNB
+      shell: bash
+      env:
+        CNB_TOKEN: ${{ inputs.cnb_token }}
+      run: |
+        set -euo pipefail
+        if [ -z "${CNB_TOKEN:-}" ]; then
+          echo "没有 CNB_TOKEN，跳过 CNB 同步"
+          exit 0
+        fi
+        repo="absln/$(echo "${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+        api="https://api.cnb.cool/$repo"
+        auth=(-H "Authorization: Bearer $CNB_TOKEN" -H "Accept: application/vnd.cnb.api+json")
+        send=(-H 'Content-Type: application/json')
+        echo "CNB_REPO=$repo" >> "$GITHUB_ENV"
+
+        node tools/release/make-manifest.mjs --dir dist --tag "$TAG" --version "$VER" \
+          --base-url "https://cnb.cool/$repo/-/releases/download/$TAG/" \
+          --out dist/latest-cnb.json
+
+        rel_id=$(curl -fsS "${auth[@]}" "$api/-/releases/tags/$TAG" | jq -r '.id // empty')
+        if [ -z "$rel_id" ]; then
+          body=$(printf '%s\n\n- [简体中文](%s)' '### 更新日志' "https://github.com/${{ github.repository }}/blob/$TAG/CHANGELOG.md")
+          rel_id=$(curl -fsS "${auth[@]}" "${send[@]}" -X POST "$api/-/releases" \
+            -d "$(jq -cn --arg tag "$TAG" --arg body "$body" \
+              --arg target "${{ github.event.repository.default_branch }}" \
+              '{tag_name:$tag,name:$tag,body:$body,target_commitish:$target,draft:false,prerelease:false}')" \
+            | jq -r '.id')
+          test -n "$rel_id"
+        fi
+
+        put() {
+          local file="$1" name="$2" size info upload verify id
+          size=$(stat -c%s "$file")
+          for id in $(curl -fsS "${auth[@]}" "$api/-/releases/$rel_id" \
+            | jq -r --arg n "$name" '.assets[]? | select(.name==$n) | .id'); do
+            curl -fsS "${auth[@]}" -X DELETE "$api/-/releases/$rel_id/assets/$id" > /dev/null
+          done
+          info=$(curl -fsS "${auth[@]}" "${send[@]}" -X POST "$api/-/releases/$rel_id/asset-upload-url" \
+            -d "$(jq -cn --arg n "$name" --argjson s "$size" '{asset_name:$n,size:$s}')")
+          upload=$(printf '%s' "$info" | jq -r '.upload_url')
+          verify=$(printf '%s' "$info" | jq -r '.verify_url')
+          curl -fsS -X PUT -H 'Content-Type: application/octet-stream' -T "$file" "$upload" > /dev/null
+          curl -fsS "${auth[@]}" "${send[@]}" -X POST -d '{}' "$verify" > /dev/null
+          echo "CNB <- $name"
+        }
+
+        for f in dist/*.zip dist/*.tar.gz dist/*.sha256; do
+          [ -e "$f" ] || continue
+          put "$f" "$(basename "$f")"
+        done
+        put dist/latest-cnb.json latest.json
+
+        curl -fsS "${auth[@]}" "${send[@]}" -X PATCH "$api/-/releases/$rel_id" \
+          -d '{"make_latest":"true"}' > /dev/null
+        echo "MANIFEST=dist/latest-cnb.json" >> "$GITHUB_ENV"
+
+    # 清单提交回默认分支，供 jsDelivr / CNB 的 raw 地址读取。
     - name: Publish the manifest to the default branch
       shell: bash
+      env:
+        CNB_TOKEN: ${{ inputs.cnb_token }}
       run: |
         set -euo pipefail
         git config user.name  'github-actions[bot]'
         git config user.email 'github-actions[bot]@users.noreply.github.com'
         branch="${{ github.event.repository.default_branch }}"
+        # 从远端最新处另起分支推，避免 tag 提交回推分支造成非快进。
         git fetch origin "$branch"
         git checkout -B manifests "origin/$branch"
-        cp dist/latest.json latest.json
+        cp "$MANIFEST" latest.json
         git add latest.json
+        pushed=1
         if git diff --cached --quiet; then
-          echo 'latest.json unchanged'
-          exit 0
+          echo 'manifest unchanged'
+        else
+          git commit -m "chore: update latest.json for ${GITHUB_REF_NAME}"
+          pushed=0
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:$branch"; then pushed=1; break; fi
+            sleep $((attempt * 5))
+            git fetch origin "$branch"
+            git checkout -B manifests "origin/$branch"
+            cp "$MANIFEST" latest.json
+            git add latest.json
+            git diff --cached --quiet || git commit -m "chore: update latest.json for ${GITHUB_REF_NAME}"
+          done
         fi
-        git commit -m "chore: update latest.json for ${GITHUB_REF_NAME}"
-        for attempt in 1 2 3; do
-          if git push origin "HEAD:$branch"; then exit 0; fi
-          sleep $((attempt * 5))
-          git fetch origin "$branch"
-          git checkout -B manifests "origin/$branch"
-          cp dist/latest.json latest.json
-          git add latest.json
-          git diff --cached --quiet || git commit -m "chore: update latest.json for ${GITHUB_REF_NAME}"
-        done
-        echo "推送清单失败：默认分支在持续变动" >&2
-        exit 1
+        if [ "$pushed" = 0 ]; then
+          echo "推送清单失败：默认分支在持续变动" >&2
+          exit 1
+        fi
+        # CNB 仓库是 GitHub 的镜像；镜像同步有延迟，这里直接补推一次让国内清单立刻生效。
+        if [ -n "${CNB_TOKEN:-}" ] && [ -n "${CNB_REPO:-}" ]; then
+          git push "https://oauth2:${CNB_TOKEN}@cnb.cool/${CNB_REPO}.git" "HEAD:$branch" \
+            || echo '::warning::CNB 仓库推送失败，等镜像同步'
+        fi

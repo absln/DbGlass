@@ -360,6 +360,7 @@ jobs:
       - uses: ./.github/actions/publish-stage
         with:
           pattern: DbGlass-windows*
+          cnb_token: ${{ secrets.CNB_TOKEN }}
 
   publish-linux:
     name: Publish release (linux)
@@ -372,6 +373,7 @@ jobs:
       - uses: ./.github/actions/publish-stage
         with:
           pattern: DbGlass-*
+          cnb_token: ${{ secrets.CNB_TOKEN }}
 
   # 即便 Linux 那段失败也照发 mac：mac 用户至少能拿到自己那份。
   publish-mac:
@@ -385,6 +387,7 @@ jobs:
       - uses: ./.github/actions/publish-stage
         with:
           pattern: DbGlass-*
+          cnb_token: ${{ secrets.CNB_TOKEN }}
 
   # 六平台必须一个不少。各段发布照旧，这一条只把 run 标红，缺失的包名与原因直接写在注解里
   # （v0.1.28 就少了 macos-x64，release 仍然 success）。
