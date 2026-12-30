@@ -3,36 +3,36 @@
   "releases": [
     {
       "version": "1.0.2",
-      "date": "2026-12-29T11:39:40Z",
+      "date": "2026-12-30T01:39:26Z",
       "assets": [
         {
           "name": "DbGlass-1.0.2-linux-arm64.tar.gz",
-          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-linux-arm64.tar.gz",
+          "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.2/DbGlass-1.0.2-linux-arm64.tar.gz",
           "digest": "sha256:5c86dda196441d50880327ce93376381a4740fe467b68fe76db0ea4b0b09f642"
         },
         {
           "name": "DbGlass-1.0.2-linux-x64.tar.gz",
-          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-linux-x64.tar.gz",
+          "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.2/DbGlass-1.0.2-linux-x64.tar.gz",
           "digest": "sha256:86f224dfb3815d59173e980ce31af55ca2607fddd21185e67c4efd7acd9b00ab"
         },
         {
           "name": "DbGlass-1.0.2-macos-arm64.tar.gz",
-          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-macos-arm64.tar.gz",
+          "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.2/DbGlass-1.0.2-macos-arm64.tar.gz",
           "digest": "sha256:4c0002dcd0f706dd131116e5a71fa42c61a9b2ef19ac54b4585ade02c79d4df6"
         },
         {
           "name": "DbGlass-1.0.2-macos-x64.tar.gz",
-          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-macos-x64.tar.gz",
+          "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.2/DbGlass-1.0.2-macos-x64.tar.gz",
           "digest": "sha256:6945b2e7347f04668b386e71f7b183ec9c2a14893a2b4eb0a0ee38092578907f"
         },
         {
           "name": "DbGlass-1.0.2-windows-arm64.zip",
-          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-windows-arm64.zip",
+          "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.2/DbGlass-1.0.2-windows-arm64.zip",
           "digest": "sha256:e58f35a1e4dcdbe742a24ba458254496c842b8e6ff9bf7dd685c3cf70f75b283"
         },
         {
           "name": "DbGlass-1.0.2-windows-x64.zip",
-          "url": "https://github.com/absln/DbGlass/releases/download/v1.0.2/DbGlass-1.0.2-windows-x64.zip",
+          "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.2/DbGlass-1.0.2-windows-x64.zip",
           "digest": "sha256:df6d1e38fe6097fb2e2e01c639bf3fadae6162111b0ddd8fbd5b4d1abebed9db"
         }
       ]
