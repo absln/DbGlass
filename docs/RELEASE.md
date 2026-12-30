@@ -27,7 +27,7 @@ App 名与产物名。除此之外不应该有差异。
 <App>-<version>-<platform>.zip        # Windows 绿色包
 <App>-<version>-<platform>.tar.gz     # Linux / macOS 包
 <asset>.sha256                        # 与 sha256sum 输出同格式
-latest.json                            # 清单（GitHub 下载地址，收全所有平台）
+latest.json                            # 清单（GitHub 下载地址，收全所有平台）
 ```
 
 `<platform>` 是 `windows-x64` / `windows-arm64` / `linux-x64` / `linux-arm64`（FastCompare、DbGlass），
@@ -103,15 +103,17 @@ git tag -a v0.1.4 -m "DbGlass 0.1.4"
 git push origin v0.1.4
 ```
 
-`release.yml` 收到 `v*` tag 后：各平台腿各编各的包并上传 artifact，`release` 作业合并成
-`dist/` 后重出清单、发 GitHub Release，`publish-cnb-manifest` 再把 `latest.json` 提交回默认分支。
+`release.yml` 收到 `v*` tag 后：各平台腿各编各的包并上传 artifact，三段 `publish` 依次把已产出
+的资产发到 GitHub Release、同步到 CNB Release、提交清单回默认分支。
 本地不再需要（也没有）出包脚本，要本地产物就直接 `cargo build --release` 手动打包。
 
 ## 镜像
 
-- **CNB**：GitHub 侧不再推送 release 资源。`publish-cnb-manifest` 作业把 `latest.json` 提交回默认分支，
-  镜像仓库（`cnb.cool/absln/dbglass`）因此总能读到当前版本的清单；GitHub 的 release 始终是权威版本。
-  构建与部署配置见 <https://docs.cnb.cool/en/build/deploy.html>。
+- **CNB**：每段发布把本段资产同步到 CNB Release（`cnb.cool/absln/dbglass`），清单换成 CNB
+  下载地址提交回默认分支；镜像仓库因此总能看到当前版本的清单与包，国内客户端不必连 GitHub。
+- 同步在 `publish-stage` 的 `Sync this stage to CNB` 里用 CNB OpenAPI 完成，依赖仓库 secret
+  `CNB_TOKEN`；没有这个 secret 时该步骤跳过，清单继续指向 GitHub。
+- GitHub release 仍保留一份指向 GitHub 的清单，两个源各读各的。
 
 ## 打包实现只有一处
 
