@@ -9,8 +9,10 @@
 //! still gets a target node, marked as a placeholder so the canvas can draw it dimmed instead of
 //! dropping the edge.
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -256,7 +258,21 @@ pub(crate) struct ErState {
     pub generation: u64,
     pub pan: (f32, f32),
     pub zoom: f32,
+    /// Pan drag: the pointer at the press and the pan it started from.
     pub drag: Option<(f32, f32, f32, f32)>,
+    /// Per-node offsets from a card drag, keyed by the node's index in `graph.tables`.
+    pub positions: HashMap<usize, (f32, f32)>,
+    /// Card drag: node index, the pointer at the press, and the card's origin then.
+    pub drag_node: Option<(usize, f32, f32, f32, f32)>,
+    pub hover: Option<usize>,
+    /// The card clicked last: 只看邻居 and the double-click jump work off it.
+    pub focus: Option<usize>,
+    pub neighbors_only: bool,
+    /// The canvas origin in window coordinates, written by the painter so a pointer position can be
+    /// turned into diagram coordinates without a second hit-test layer.
+    pub origin: Rc<Cell<(f32, f32)>>,
+    /// What the last export did, shown next to the toolbar's export buttons.
+    pub note: Option<String>,
     cache: ErCache,
 }
 
@@ -274,6 +290,13 @@ impl Default for ErState {
             pan: (0.0, 0.0),
             zoom: 1.0,
             drag: None,
+            positions: HashMap::new(),
+            drag_node: None,
+            hover: None,
+            focus: None,
+            neighbors_only: false,
+            origin: Rc::new(Cell::new((0.0, 0.0))),
+            note: None,
             cache: ErCache::default(),
         }
     }
@@ -324,6 +347,167 @@ fn layout(graph: &ErGraph) -> Vec<(f32, f32, f32, f32)> {
     boxes
 }
 
+/// `focus` plus every table one foreign key away from it, both directions.
+fn neighbor_set(graph: &ErGraph, focus: usize) -> HashSet<usize> {
+    let mut set = HashSet::from([focus]);
+    let Some(table) = graph.tables.get(focus) else {
+        return set;
+    };
+    for edge in &graph.edges {
+        let from = (edge.from_schema.as_str(), edge.from_table.as_str());
+        let to = (edge.to_schema.as_str(), edge.to_table.as_str());
+        let me = (table.schema.as_str(), table.name.as_str());
+        if from == me
+            && let Some(index) = graph
+                .tables
+                .iter()
+                .position(|other| other.schema == edge.to_schema && other.name == edge.to_table)
+        {
+            set.insert(index);
+        }
+        if to == me
+            && let Some(index) = graph
+                .tables
+                .iter()
+                .position(|other| other.schema == edge.from_schema && other.name == edge.from_table)
+        {
+            set.insert(index);
+        }
+    }
+    set
+}
+
+/// The diagram as a standalone SVG (what 导出 SVG writes): the same boxes the canvas lays out, so the
+/// picture matches what the user was looking at.
+fn svg_document(graph: &ErGraph) -> String {
+    let boxes = layout(graph);
+    let width = boxes
+        .iter()
+        .map(|(x, _, w, _)| x + w)
+        .fold(0.0f32, f32::max)
+        + 40.0;
+    let height = boxes
+        .iter()
+        .map(|(_, y, _, h)| y + h)
+        .fold(0.0f32, f32::max)
+        + 40.0;
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width:.0}\" height=\"{height:.0}\" \
+viewBox=\"0 0 {width:.0} {height:.0}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#1e1e1e\"/>\n"
+    );
+    for edge in &graph.edges {
+        let from = graph.tables.iter().position(|table| {
+            table.schema == edge.from_schema && table.name == edge.from_table
+        });
+        let to = graph
+            .tables
+            .iter()
+            .position(|table| table.schema == edge.to_schema && table.name == edge.to_table);
+        if let (Some(from), Some(to)) = (from, to) {
+            let from_box = boxes[from];
+            let to_box = boxes[to];
+            svg.push_str(&format!(
+                "<path d=\"M {:.1} {:.1} C {:.1} {:.1}, {:.1} {:.1}, {:.1} {:.1}\" fill=\"none\" \
+stroke=\"#8a8a8a\" stroke-width=\"1.5\"/>\n",
+                from_box.0 + from_box.2,
+                from_box.1 + from_box.3 / 2.0,
+                from_box.0 + from_box.2 + 24.0,
+                from_box.1 + from_box.3 / 2.0,
+                to_box.0 - 24.0,
+                to_box.1 + to_box.3 / 2.0,
+                to_box.0,
+                to_box.1 + to_box.3 / 2.0,
+            ));
+        }
+    }
+    for (index, table) in graph.tables.iter().enumerate() {
+        let (x, y, width, height) = boxes[index];
+        svg.push_str(&format!(
+            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{width:.1}\" height=\"{height:.1}\" rx=\"6\" \
+fill=\"#2b2b2b\" stroke=\"#3c6e9e\"/>\n",
+        ));
+        let rows: Vec<String> = table
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(row, column)| {
+                format!(
+                    "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"sans-serif\" font-size=\"11\" \
+fill=\"#c8c8c8\">{}{}</text>",
+                    x + ER_NODE_PAD,
+                    y + ER_NODE_HEADER + ER_NODE_PAD + row as f32 * ER_NODE_ROW + 12.0,
+                    if column.primary_key { "PK " } else { "" },
+                    escape_xml(&column.name),
+                )
+            })
+            .collect();
+        svg.push_str(&format!(
+            "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"sans-serif\" font-size=\"12\" \
+font-weight=\"bold\" fill=\"#ffffff\">{}</text>\n{}\n",
+            x + ER_NODE_PAD,
+            y + 17.0,
+            escape_xml(&table.name),
+            rows.join("\n"),
+        ));
+    }
+    svg.push_str("</svg>\n");
+    svg
+}
+
+/// The diagram as a Graphviz document, so it can be laid out by `dot`.
+fn dot_document(graph: &ErGraph) -> String {
+    let mut out = String::from("digraph er {\n  rankdir=LR;\n  node [shape=record];\n");
+    for table in &graph.tables {
+        let label = if table.placeholder {
+            format!("{}\\n(external)", escape_dot(&table.name))
+        } else {
+            let columns: Vec<String> = table
+                .columns
+                .iter()
+                .map(|column| {
+                    format!("{}{}", if column.primary_key { "PK " } else { "" }, column.name)
+                })
+                .collect();
+            format!("{}\\n{}", escape_dot(&table.name), escape_dot(&columns.join(" | ")))
+        };
+        out.push_str(&format!(
+            "  \"{}.{}\" [label=\"{}\"];\n",
+            escape_dot(&table.schema),
+            escape_dot(&table.name),
+            label
+        ));
+    }
+    for edge in &graph.edges {
+        let mut attributes = String::new();
+        if !edge.on_delete.is_empty() {
+            attributes.push_str(&format!(" [label=\"on delete {}\"]", escape_dot(&edge.on_delete)));
+        }
+        out.push_str(&format!(
+            "  \"{}.{}\" -> \"{}.{}\"{};\n",
+            escape_dot(&edge.from_schema),
+            escape_dot(&edge.from_table),
+            escape_dot(&edge.to_schema),
+            escape_dot(&edge.to_table),
+            attributes
+        ));
+    }
+    out.push_str("}\n");
+    out
+}
+
+fn escape_xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn escape_dot(text: &str) -> String {
+    text.replace('"', "\\\"")
+        .replace('{', "\\{")
+        .replace('}', "\\}")
+}
+
 impl AppView {
     /// The scope the diagram reads from: the tree's selected (or 表 category) database.
     pub(super) fn er_scope(&self, cx: &App) -> Option<ErScope> {
@@ -360,6 +544,7 @@ impl AppView {
             self.er.scope = Some(scope);
             self.er.error = None;
             self.er.loading = false;
+            self.reset_er_layout();
             cx.notify();
             return;
         }
@@ -489,12 +674,92 @@ impl AppView {
                         view.er.graph = Some(graph);
                         view.er.scope = Some(scope.clone());
                         view.er.error = None;
+                        view.reset_er_layout();
                         view.er_pan_to_fit();
                     }
                     None => {
                         // Cancelled: a newer load owns the page.
                     }
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Forget hand-placed cards: their positions only make sense for the diagram they were moved in.
+    fn reset_er_layout(&mut self) {
+        self.er.positions.clear();
+        self.er.drag = None;
+        self.er.drag_node = None;
+        self.er.hover = None;
+        self.er.focus = None;
+    }
+
+    /// Double-clicking a card opens that table in 表, like picking it in the tree.
+    fn jump_from_er(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let (Some(graph), Some(scope)) = (self.er.graph.as_ref(), self.er.scope.as_ref()) else {
+            return;
+        };
+        let Some(table) = graph.tables.get(index) else {
+            return;
+        };
+        if table.placeholder {
+            return;
+        }
+        let (connection_index, database, name) = (
+            scope.connection_index,
+            scope.database.clone(),
+            table.name.clone(),
+        );
+        self.select_table(connection_index, database, name, false, cx);
+        self.main_tab = MainTab::Tables;
+        cx.notify();
+    }
+
+    /// 导出 SVG / 导出 .dot: the picture as a file the user can keep or feed to `dot`.
+    pub(super) fn er_export(&mut self, dot: bool, cx: &mut Context<'_, Self>) {
+        let Some(graph) = self.er.graph.clone() else {
+            return;
+        };
+        let database = self
+            .er
+            .scope
+            .as_ref()
+            .map(|scope| scope.database.clone())
+            .unwrap_or_default();
+        let (body, extension) = if dot {
+            (dot_document(&graph), "dot")
+        } else {
+            (svg_document(&graph), "svg")
+        };
+        let name = if database.is_empty() {
+            format!("er-diagram.{extension}")
+        } else {
+            format!("{database}-er.{extension}")
+        };
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let Some(handle) = rfd::AsyncFileDialog::new()
+                .set_file_name(&name)
+                .add_filter(extension.to_uppercase(), &[extension])
+                .save_file()
+                .await
+            else {
+                return;
+            };
+            let path = handle.path().to_path_buf();
+            let written = runtime
+                .spawn_blocking(move || std::fs::write(&path, body.as_bytes()).map(|()| path))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.er.note = Some(match written {
+                    Ok(Ok(path)) => {
+                        t!("er.exported", path = path.display().to_string()).to_string()
+                    }
+                    Ok(Err(error)) => t!("er.export_failed", error = error.to_string()).to_string(),
+                    Err(error) => t!("er.export_failed", error = error.to_string()).to_string(),
+                });
                 cx.notify();
             });
         })
@@ -635,6 +900,53 @@ impl AppView {
                 }
             },
         ));
+        toolbar = toolbar.child(ui::button(
+            "er-neighbors",
+            t!("er.neighbors").to_string(),
+            if self.er.neighbors_only {
+                ButtonKind::Default
+            } else {
+                ButtonKind::Normal
+            },
+            theme,
+            {
+                let weak = weak.clone();
+                move |_event: &ClickEvent, _window, cx: &mut App| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.er.neighbors_only = !app.er.neighbors_only;
+                        cx.notify();
+                    });
+                }
+            },
+        ));
+        for (id, label, dot) in [
+            ("er-export-svg", t!("er.export_svg").to_string(), false),
+            ("er-export-dot", t!("er.export_dot").to_string(), true),
+        ] {
+            toolbar = toolbar.child(ui::button(
+                id,
+                label,
+                ButtonKind::Normal,
+                theme,
+                {
+                    let weak = weak.clone();
+                    move |_event: &ClickEvent, _window, cx: &mut App| {
+                        let _ = weak.update(cx, |app, cx| app.er_export(dot, cx));
+                    }
+                },
+            ));
+        }
+        if let Some(note) = self.er.note.clone() {
+            toolbar = toolbar.child(
+                div()
+                    .flex_none()
+                    .max_w(px(240.0))
+                    .truncate()
+                    .text_size(px(11.5))
+                    .text_color(rgb(theme.text_muted))
+                    .child(note),
+            );
+        }
 
         let body: AnyElement = if self.er.loading {
             let done = self.er.progress.done.load(std::sync::atomic::Ordering::Relaxed);
@@ -705,11 +1017,29 @@ impl AppView {
 impl AppView {
     fn render_er_canvas(&self, graph: &ErGraph, cx: &mut Context<'_, Self>) -> AnyElement {
         let theme = self.theme;
-        let boxes = layout(graph);
+        let base = layout(graph);
+        let boxes: Vec<(f32, f32, f32, f32)> = base
+            .iter()
+            .enumerate()
+            .map(|(index, (x, y, width, height))| {
+                let (dx, dy) = self.er.positions.get(&index).copied().unwrap_or((0.0, 0.0));
+                (x + dx, y + dy, *width, *height)
+            })
+            .collect();
         let pan = self.er.pan;
         let zoom = self.er.zoom;
         let tables = graph.tables.clone();
-        let mut lines: Vec<((f32, f32, f32, f32), (f32, f32, f32, f32))> = Vec::new();
+        let nearby = self
+            .er
+            .focus
+            .map(|focus| neighbor_set(graph, focus))
+            .unwrap_or_default();
+        let highlighted = self.er.hover.or(self.er.focus);
+        let visible: Vec<usize> = (0..tables.len())
+            .filter(|index| !self.er.neighbors_only || nearby.contains(index))
+            .collect();
+
+        let mut lines: Vec<((f32, f32, f32, f32), (f32, f32, f32, f32), bool)> = Vec::new();
         for edge in &graph.edges {
             let from = tables.iter().position(|table| {
                 table.schema == edge.from_schema && table.name == edge.from_table
@@ -717,51 +1047,60 @@ impl AppView {
             let to = tables
                 .iter()
                 .position(|table| table.schema == edge.to_schema && table.name == edge.to_table);
-            if let (Some(from), Some(to)) = (from, to) {
-                // The first column pair anchors the line to its rows, so a composite key still
-                // leaves from and enters at a nameable column instead of the card's middle.
-                let pair = edge.column_pairs().into_iter().next();
-                let row_y = |table: &ErTable, column: &Option<(String, String)>, right: bool| {
-                    let name = match column {
-                        Some((from, to)) => {
-                            if right {
-                                to
-                            } else {
-                                from
-                            }
-                        }
-                        None => return 0.5,
-                    };
-                    table
-                        .columns
-                        .iter()
-                        .position(|candidate| candidate.name == *name)
-                        .map(|index| index as f32 + 1.5)
-                        .unwrap_or(table.columns.len() as f32 / 2.0)
-                };
-                let from_row = row_y(&tables[from], &pair, false);
-                let to_row = row_y(&tables[to], &pair, true);
-                lines.push((
-                    (
-                        boxes[from].0,
-                        boxes[from].1 + ER_NODE_HEADER + ER_NODE_PAD + from_row * ER_NODE_ROW,
-                        boxes[from].2,
-                        boxes[from].3,
-                    ),
-                    (
-                        boxes[to].0,
-                        boxes[to].1 + ER_NODE_HEADER + ER_NODE_PAD + to_row * ER_NODE_ROW,
-                        boxes[to].2,
-                        boxes[to].3,
-                    ),
-                ));
+            let (Some(from), Some(to)) = (from, to) else {
+                continue;
+            };
+            if self.er.neighbors_only && !(nearby.contains(&from) && nearby.contains(&to)) {
+                continue;
             }
+            // The first column pair anchors the line to its rows, so a composite key still leaves
+            // from and enters at a nameable column instead of the card's middle.
+            let pair = edge.column_pairs().into_iter().next();
+            let row_y = |table: &ErTable, column: &Option<(String, String)>, right: bool| {
+                let name = match column {
+                    Some((from, to)) => {
+                        if right {
+                            to
+                        } else {
+                            from
+                        }
+                    }
+                    None => return 0.5,
+                };
+                table
+                    .columns
+                    .iter()
+                    .position(|candidate| candidate.name == *name)
+                    .map(|index| index as f32 + 1.5)
+                    .unwrap_or(table.columns.len() as f32 / 2.0)
+            };
+            let from_row = row_y(&tables[from], &pair, false);
+            let to_row = row_y(&tables[to], &pair, true);
+            let lit = highlighted.is_some_and(|index| index == from || index == to);
+            lines.push((
+                (
+                    boxes[from].0,
+                    boxes[from].1 + ER_NODE_HEADER + ER_NODE_PAD + from_row * ER_NODE_ROW,
+                    boxes[from].2,
+                    boxes[from].3,
+                ),
+                (
+                    boxes[to].0,
+                    boxes[to].1 + ER_NODE_HEADER + ER_NODE_PAD + to_row * ER_NODE_ROW,
+                    boxes[to].2,
+                    boxes[to].3,
+                ),
+                lit,
+            ));
         }
         let line_color = theme.grid_line;
+        let brand = theme.brand;
+        let origin = self.er.origin.clone();
         let edge_layer = canvas(
             |_, _, _| (),
             move |bounds, (), window, _cx| {
-                for (from, to) in &lines {
+                origin.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y)));
+                for (from, to, lit) in &lines {
                     let start = point(
                         bounds.origin.x + px(pan.0 + (from.0 + from.2) * zoom),
                         bounds.origin.y + px(pan.1 + from.1 * zoom),
@@ -770,7 +1109,7 @@ impl AppView {
                         bounds.origin.x + px(pan.0 + to.0 * zoom),
                         bounds.origin.y + px(pan.1 + to.1 * zoom),
                     );
-                    let mut path = PathBuilder::stroke(px(1.5 * zoom));
+                    let mut path = PathBuilder::stroke(px(if *lit { 2.0 } else { 1.5 } * zoom));
                     path.move_to(start);
                     let bend = (end.x - start.x).abs() * 0.4 + px(4.0);
                     path.curve_to(
@@ -778,19 +1117,25 @@ impl AppView {
                         point(start.x + bend, start.y),
                     );
                     if let Ok(path) = path.build() {
-                        window.paint_path(path, rgba((line_color << 8) | 0x99));
+                        let color = if *lit { brand } else { line_color };
+                        window.paint_path(path, rgba((color << 8) | if *lit { 0xdd } else { 0x99 }));
                     }
                 }
-
             },
         )
         .absolute()
         .inset_0();
 
         let mut cards = div().absolute().inset_0().overflow_hidden();
-        for (index, table) in tables.iter().enumerate() {
+        for index in visible {
+            let table = &tables[index];
             let (x, y, width, height) = boxes[index];
+            let dimmed = highlighted.is_some_and(|focus| {
+                focus != index && !nearby.contains(&index) && !table.placeholder && focus != index
+            });
+            let focused = self.er.focus == Some(index);
             let mut card = div()
+                .id(SharedString::from(format!("er-node-{index}")))
                 .absolute()
                 .left(px(pan.0 + x * zoom))
                 .top(px(pan.1 + y * zoom))
@@ -799,6 +1144,7 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
+                .cursor_pointer()
                 .rounded(px(6.0))
                 .bg(rgb(if table.placeholder {
                     theme.dialog_face
@@ -806,10 +1152,38 @@ impl AppView {
                     theme.toolbar_bg
                 }))
                 .border_1()
-                .border_color(rgb(if table.placeholder {
+                .border_color(rgb(if focused {
+                    theme.primary
+                } else if table.placeholder {
                     theme.border
                 } else {
                     theme.brand
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _window, _cx| {
+                        let (offset_x, offset_y) =
+                            this.er.positions.get(&index).copied().unwrap_or((0.0, 0.0));
+                        this.er.drag_node = Some((
+                            index,
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            offset_x,
+                            offset_y,
+                        ));
+                    }),
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                    if event.click_count() >= 2 {
+                        this.jump_from_er(index, cx);
+                        return;
+                    }
+                    this.er.focus = if this.er.focus == Some(index) {
+                        None
+                    } else {
+                        Some(index)
+                    };
+                    cx.notify();
                 }))
                 .child(
                     div()
@@ -853,16 +1227,11 @@ impl AppView {
                     .gap_1()
                     .text_size(px(11.0 * zoom))
                     .text_color(rgb(theme.text));
-                if column.primary_key {
-                    row = row.child(
-                        div()
-                            .flex_none()
-                            .w(px(12.0 * zoom))
-                            .child(tree_icon("icons/primary_key.svg", theme.icon_tables).w(px(11.0 * zoom))),
-                    );
-                } else {
-                    row = row.child(div().flex_none().w(px(12.0 * zoom)));
-                }
+                row = row.child(div().flex_none().w(px(12.0 * zoom)).when(column.primary_key, |slot| {
+                    slot.child(
+                        tree_icon("icons/primary_key.svg", theme.icon_tables).w(px(11.0 * zoom)),
+                    )
+                }));
                 row = row
                     .child(
                         div()
@@ -890,9 +1259,14 @@ impl AppView {
                     });
                 card = card.child(row);
             }
+            if dimmed {
+                card = card.opacity(0.45);
+            }
             cards = cards.child(card);
         }
 
+        let hit_tables = tables.clone();
+        let hit_origin = self.er.origin.clone();
         div()
             .relative()
             .flex_1()
@@ -903,6 +1277,11 @@ impl AppView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
+                    // A card press starts a card drag in its own handler, which runs first; the
+                    // canvas only pans when nothing grabbed the press.
+                    if this.er.drag_node.is_some() {
+                        return;
+                    }
                     this.er.drag = Some((
                         f32::from(event.position.x),
                         f32::from(event.position.y),
@@ -911,20 +1290,56 @@ impl AppView {
                     ));
                 }),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                let Some((start_x, start_y, pan_x, pan_y)) = this.er.drag else {
-                    return;
-                };
-                this.er.pan = (
-                    pan_x + f32::from(event.position.x) - start_x,
-                    pan_y + f32::from(event.position.y) - start_y,
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                let pointer = (f32::from(event.position.x), f32::from(event.position.y));
+                let mut changed = false;
+                if let Some((index, start_x, start_y, offset_x, offset_y)) = this.er.drag_node {
+                    let zoom = this.er.zoom.max(0.01);
+                    this.er.positions.insert(
+                        index,
+                        (
+                            offset_x + (pointer.0 - start_x) / zoom,
+                            offset_y + (pointer.1 - start_y) / zoom,
+                        ),
+                    );
+                    changed = true;
+                } else if let Some((start_x, start_y, pan_x, pan_y)) = this.er.drag {
+                    this.er.pan = (pan_x + pointer.0 - start_x, pan_y + pointer.1 - start_y);
+                    changed = true;
+                }
+                let (origin_x, origin_y) = hit_origin.get();
+                let zoom = this.er.zoom.max(0.01);
+                let local = (
+                    (pointer.0 - origin_x - this.er.pan.0) / zoom,
+                    (pointer.1 - origin_y - this.er.pan.1) / zoom,
                 );
-                cx.notify();
+                let hit = layout(&ErGraph {
+                    tables: hit_tables.clone(),
+                    edges: Vec::new(),
+                })
+                .iter()
+                .enumerate()
+                .find(|(index, (x, y, width, height))| {
+                    let (dx, dy) = this.er.positions.get(index).copied().unwrap_or((0.0, 0.0));
+                    local.0 >= *x + dx
+                        && local.0 <= *x + dx + width
+                        && local.1 >= *y + dy
+                        && local.1 <= *y + dy + height
+                })
+                .map(|(index, _)| index);
+                if this.er.hover != hit {
+                    this.er.hover = hit;
+                    changed = true;
+                }
+                if changed {
+                    cx.notify();
+                }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _event: &MouseUpEvent, _window, _cx| {
                     this.er.drag = None;
+                    this.er.drag_node = None;
                 }),
             )
             .child(edge_layer)
@@ -1071,5 +1486,59 @@ mod tests {
         cache.insert("local", "shop", ErGraph::default());
         assert!(cache.get("local", "shop").is_some());
         assert!(cache.get("local", "blog").is_none());
+    }
+
+    #[test]
+    fn neighbors_reach_along_keys_in_both_directions() {
+        let loaded = vec![
+            table("users", vec![column("id", true)], Vec::new()),
+            table(
+                "orders",
+                vec![column("id", true), column("user_id", false)],
+                vec![key("user_id", "", "users", "id")],
+            ),
+            table(
+                "items",
+                vec![column("id", true), column("order_id", false)],
+                vec![key("order_id", "", "orders", "id")],
+            ),
+            table("audit_log", vec![column("id", true)], Vec::new()),
+        ];
+        let graph = ErGraph::build("public", &loaded, false);
+        let index = |name: &str| {
+            graph
+                .tables
+                .iter()
+                .position(|table| table.name == name)
+                .expect(name)
+        };
+        let orders = neighbor_set(&graph, index("orders"));
+        assert!(orders.contains(&index("users")));
+        assert!(orders.contains(&index("items")));
+        assert!(!orders.contains(&index("audit_log")));
+        assert_eq!(neighbor_set(&graph, index("audit_log")), HashSet::from([index("audit_log")]));
+    }
+
+    #[test]
+    fn the_svg_and_dot_exports_name_every_table_and_edge() {
+        let loaded = vec![
+            table("users", vec![column("id", true)], Vec::new()),
+            table(
+                "orders",
+                vec![column("id", true), column("user_id", false)],
+                vec![key("user_id", "", "users", "id")],
+            ),
+        ];
+        let graph = ErGraph::build("public", &loaded, false);
+        let svg = svg_document(&graph);
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.ends_with("</svg>\n"));
+        assert!(svg.contains(">users<") && svg.contains(">orders<"));
+        assert_eq!(svg.matches("<path").count(), 1);
+        assert_eq!(svg.matches("<rect").count(), 3);
+        let dot = dot_document(&graph);
+        assert!(dot.contains("\"public.orders\" -> \"public.users\""));
+        assert!(dot.contains("on delete CASCADE"));
+        assert!(dot.trim_end().ends_with('}'));
     }
 }
