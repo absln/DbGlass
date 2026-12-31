@@ -369,6 +369,7 @@ impl AppView {
                 | MainTab::Queries
                 | MainTab::Backups
                 | MainTab::Sync
+                | MainTab::ErDiagram
         ) && self.main_tab_usable(tab, cx);
         let button = self.main_button(
             SharedString::from(format!("main-tab-{}", tab as usize)),
@@ -645,6 +646,17 @@ impl AppView {
             self.saved_query_selected = None;
             self.query_selection.clear();
             self.clear_object_list_state(cx);
+            cx.notify();
+            return;
+        }
+        if tab == MainTab::ErDiagram {
+            self.active_grid = None;
+            self.active_query = None;
+            self.active_design = None;
+            self.saved_query_selected = None;
+            self.query_selection.clear();
+            self.clear_object_list_state(cx);
+            self.open_er_diagram(cx);
             cx.notify();
             return;
         }

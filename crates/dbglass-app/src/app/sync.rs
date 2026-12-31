@@ -21,6 +21,8 @@
 
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::HashSet;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -534,6 +536,9 @@ pub(super) struct SyncState {
     pub migration_note: Option<String>,
     /// The script's data half is still streaming rows.
     pub migration_loading: bool,
+    /// Whether the script carries the data half. A mode with a data stage can be generated as
+    /// structure-only without switching modes.
+    pub script_include_data: bool,
     /// Bumped whenever a script is started or invalidated, so a stale generation task cannot write
     /// its result over a newer comparison's.
     pub migration_token: u64,
@@ -655,6 +660,7 @@ impl SyncState {
             migration_open: false,
             migration_note: None,
             migration_loading: false,
+            script_include_data: true,
             migration_token: 0,
             pending_tables: None,
             pending_selected: None,
@@ -1260,17 +1266,21 @@ impl AppView {
             })
             .collect();
 
-        let header = vec![
-            "-- DbGlass sync script".to_string(),
-            format!("-- mode: {}", sync_mode_label(mode)),
-            format!("-- source: {}", self.sync_scope_label(true)),
-            format!("-- target: {}", self.sync_scope_label(false)),
-            format!("-- tables: {}", plans.len()),
-        ];
-        let source = self.connection_arc(source_index);
         let source_database = self.sync.source_database.clone();
         let include_delete = self.sync.include_delete;
+        let include_data = mode.uses_data() && self.sync.script_include_data;
         let dialect = self.driver_dialect(target_index);
+        let transaction = migration_transaction_statements(dialect);
+        let header = migration_header(
+            mode,
+            &self.sync_scope_label(true),
+            &self.sync_scope_label(false),
+            plans.len(),
+            &migration_fingerprint(&plans, include_data),
+            include_data,
+            transaction.is_some(),
+        );
+        let source = self.connection_arc(source_index);
         let runtime = self.runtime.clone();
         let token = self.sync.migration_token.wrapping_add(1);
         self.sync.migration_token = token;
@@ -1298,7 +1308,7 @@ impl AppView {
                     }
                     None => {}
                 }
-                if mode.uses_data() {
+                if include_data {
                     body.push_str(
                         &render_sync_data_sql(
                             runtime.clone(),
@@ -1315,7 +1325,10 @@ impl AppView {
                 }
                 entries.push((plan.name.clone(), body));
             }
-            let script = build_migration_script(&header, &entries);
+            let script = wrap_migration_script(
+                &build_migration_script(&header, &entries),
+                transaction,
+            );
             let _ = this.update(cx, |view, cx| {
                 // A newer comparison (or a reopened configuration) owns the overlay now; this
                 // generation's script is stale and must not land on top of it.
@@ -1328,6 +1341,31 @@ impl AppView {
             });
         })
         .detach();
+    }
+
+    /// Hand the generated script to a new SQL editor tab on the target connection and run it, so it
+    /// can be read, edited or re-run statement by statement with per-statement results — a script
+    /// worth keeping is a starting point, not a fire-and-forget file.
+    pub(super) fn open_migration_in_editor(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(script) = self.sync.migration_script.clone() else {
+            return;
+        };
+        let connection_index = self.sync.target_connection;
+        let database =
+            Some(self.sync.target_database.trim().to_string()).filter(|name| !name.is_empty());
+        self.open_query_with(connection_index, database, None, cx);
+        let Some(index) = self.active_query else {
+            return;
+        };
+        if let Some(tab) = self.queries.get_mut(index) {
+            tab.sql = script.clone();
+            // The script is generated, not edited by hand: opening it clean means closing the tab
+            // does not ask about unsaved changes.
+            tab.baseline = script;
+        }
+        self.sync.migration_open = false;
+        self.run_query(RunScope::All, cx);
+        cx.notify();
     }
 
     /// Write the generated migration script to a `.sql` file chosen through the system save dialog.
@@ -3906,6 +3944,29 @@ impl AppView {
                             ),
                     )
                     .child(body)
+                    .when(self.sync.mode.uses_data() && !loading, |panel| {
+                        panel.child(
+                            div()
+                                .id(SharedString::from("sync-migration-data"))
+                                .flex()
+                                .flex_row()
+                                .flex_none()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _event, _window, cx| {
+                                    this.sync.script_include_data = !this.sync.script_include_data;
+                                    this.generate_migration_sql(cx);
+                                }))
+                                .child(checkbox_box(self.sync.script_include_data, theme))
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(t!("sync.migration.include_data").to_string()),
+                                ),
+                        )
+                    })
                     .when(note.is_some(), |panel| {
                         panel.child(
                             div()
@@ -3940,6 +4001,20 @@ impl AppView {
                                 },
                             ))
                             .when(script.is_some() && !loading, |row| {
+                                let weak = weak.clone();
+                                row.child(ui::button(
+                                    "sync-migration-open",
+                                    t!("sync.migration.open").to_string(),
+                                    ButtonKind::Default,
+                                    theme,
+                                    move |_event: &ClickEvent, _window, cx: &mut App| {
+                                        let _ = weak
+                                            .update(cx, |app, cx| app.open_migration_in_editor(cx));
+                                    },
+                                ))
+                            })
+                            .when(script.is_some() && !loading, |row| {
+                                let weak = weak.clone();
                                 row.child(ui::button(
                                     "sync-migration-export",
                                     t!("sync.migration.export").to_string(),
@@ -6872,6 +6947,89 @@ fn values_without_skipped(
 /// to write says so instead of disappearing, so the script accounts for every table the comparison
 /// reported. Comments are plain `--` lines in English, the way the dump's `-- Date:` header already
 /// is: the script is an artifact to run, not UI text.
+/// The script's shape version. A saved script without this line came from 1.0.3 or earlier, whose
+/// header carried no version, timestamp or fingerprint.
+const MIGRATION_SCRIPT_VERSION: u32 = 1;
+
+/// The statements that open and close the script's single transaction, when the target engine can
+/// roll its DDL back. MySQL, Oracle and ClickHouse commit DDL implicitly, so wrapping them would
+/// promise a rollback that never happens.
+fn migration_transaction_statements(dialect: DriverDialect) -> Option<(&'static str, &'static str)> {
+    match dialect {
+        DriverDialect::Postgres | DriverDialect::Sqlite | DriverDialect::DuckDb => {
+            Some(("BEGIN;", "COMMIT;"))
+        }
+        DriverDialect::SqlServer => Some(("BEGIN TRANSACTION;", "COMMIT TRANSACTION;")),
+        _ => None,
+    }
+}
+
+fn wrap_migration_script(
+    script: &str,
+    transaction: Option<(&'static str, &'static str)>,
+) -> String {
+    match transaction {
+        Some((begin, commit)) => format!("{begin}\n{script}\n{commit}\n"),
+        None => script.to_string(),
+    }
+}
+
+/// A short digest of what the script was generated from (the compared tables and their structure
+/// changes, plus whether the data half is in), so the same comparison yields the same header and an
+/// old script can be matched back to the state it was built from.
+fn migration_fingerprint(plans: &[SyncPlan], include_data: bool) -> String {
+    let mut hasher = DefaultHasher::new();
+    plans.len().hash(&mut hasher);
+    include_data.hash(&mut hasher);
+    for plan in plans {
+        plan.name.hash(&mut hasher);
+        plan.target_name.hash(&mut hasher);
+        plan.in_target.hash(&mut hasher);
+        plan.schema_changes.len().hash(&mut hasher);
+        for change in &plan.schema_changes {
+            change.summary().hash(&mut hasher);
+        }
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+fn migration_header(
+    mode: SyncMode,
+    source: &str,
+    target: &str,
+    tables: usize,
+    fingerprint: &str,
+    include_data: bool,
+    wrapped: bool,
+) -> Vec<String> {
+    vec![
+        "-- DbGlass migration script".to_string(),
+        format!("-- script version: {MIGRATION_SCRIPT_VERSION}"),
+        format!("-- generated: {}", now_timestamp()),
+        format!("-- fingerprint: {fingerprint}"),
+        format!("-- mode: {}", sync_mode_label(mode)),
+        format!("-- source: {source}"),
+        format!("-- target: {target}"),
+        format!("-- tables: {tables}"),
+        format!(
+            "-- data: {}",
+            if include_data {
+                "included"
+            } else {
+                "excluded (structure only)"
+            }
+        ),
+        format!(
+            "-- transaction: {}",
+            if wrapped {
+                "one transaction around the whole script"
+            } else {
+                "not wrapped, the target commits DDL implicitly"
+            }
+        ),
+    ]
+}
+
 fn build_migration_script(header: &[String], entries: &[(String, String)]) -> String {
     let mut out = String::new();
     for line in header {
@@ -7717,6 +7875,92 @@ mod tests {
         assert!(script.contains("-- no data change"));
         // A body that does not end in a newline still gets one.
         assert!(script.ends_with("-- table: blank\n\n"));
+    }
+
+    fn plan(name: &str, changes: Vec<SchemaChange>) -> SyncPlan {
+        SyncPlan {
+            name: name.to_string(),
+            target_name: name.to_string(),
+            in_target: true,
+            has_key: true,
+            source_schema: None,
+            target_schema: None,
+            schema_changes: changes,
+            data: DataDiff::default(),
+            force_transfer: false,
+            skip_write: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_engines_that_can_roll_back_ddl_get_a_transaction() {
+        for dialect in [
+            DriverDialect::Postgres,
+            DriverDialect::Sqlite,
+            DriverDialect::DuckDb,
+            DriverDialect::SqlServer,
+        ] {
+            assert!(migration_transaction_statements(dialect).is_some(), "{dialect:?}");
+        }
+        for dialect in [
+            DriverDialect::Mysql,
+            DriverDialect::Oracle,
+            DriverDialect::ClickHouse,
+            DriverDialect::Generic,
+        ] {
+            assert!(migration_transaction_statements(dialect).is_none(), "{dialect:?}");
+        }
+    }
+
+    #[test]
+    fn the_transaction_wraps_the_whole_script_including_its_header() {
+        let script = "-- DbGlass migration script\n\n-- table: users\nCREATE TABLE users (id int);\n";
+        let wrapped = wrap_migration_script(script, Some(("BEGIN;", "COMMIT;")));
+        assert_eq!(
+            wrapped,
+            "BEGIN;\n-- DbGlass migration script\n\n-- table: users\nCREATE TABLE users (id int);\n\nCOMMIT;\n"
+        );
+        assert_eq!(wrap_migration_script(script, None), script);
+    }
+
+    #[test]
+    fn the_header_carries_version_fingerprint_and_what_is_included() {
+        let plans = vec![plan(
+            "users",
+            vec![SchemaChange {
+                kind: dbglass_core::SchemaChangeKind::Added,
+                column: "mfa".to_string(),
+                source_type: "varchar(64)".to_string(),
+                target_type: String::new(),
+            }],
+        )];
+        let header = migration_header(
+            SyncMode::Schema,
+            "src",
+            "dst",
+            plans.len(),
+            &migration_fingerprint(&plans, false),
+            false,
+            true,
+        );
+        let text = header.join("\n");
+        assert!(text.contains("-- script version: 1"));
+        assert!(text.contains("-- fingerprint: "));
+        assert!(text.contains("-- data: excluded (structure only)"));
+        assert!(text.contains("-- transaction: one transaction around the whole script"));
+        // The fingerprint tracks what was compared: another table or another data choice differs.
+        assert_ne!(
+            migration_fingerprint(&plans, false),
+            migration_fingerprint(&plans, true)
+        );
+        assert_ne!(
+            migration_fingerprint(&plans, false),
+            migration_fingerprint(&[plan("orders", Vec::new())], false)
+        );
+        assert_eq!(
+            migration_fingerprint(&plans, false),
+            migration_fingerprint(&plans.clone(), false)
+        );
     }
 
     #[test]

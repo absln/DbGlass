@@ -2459,9 +2459,10 @@ enum MainTab {
     Queries,
     Backups,
     Sync,
+    ErDiagram,
 }
 
-const MAIN_TABS: [(MainTab, &str, &str); 7] = [
+const MAIN_TABS: [(MainTab, &str, &str); 8] = [
     (MainTab::Tables, "icons/tables.svg", "main.tables"),
     (MainTab::Views, "icons/views.svg", "main.views"),
     (MainTab::Functions, "icons/functions.svg", "main.functions"),
@@ -2469,6 +2470,7 @@ const MAIN_TABS: [(MainTab, &str, &str); 7] = [
     (MainTab::Queries, "icons/queries.svg", "main.queries"),
     (MainTab::Backups, "icons/backups.svg", "main.backups"),
     (MainTab::Sync, "icons/sync.svg", "main.sync"),
+    (MainTab::ErDiagram, "icons/er.svg", "main.er_diagram"),
 ];
 
 /// Default and clamp widths of the drag-resizable side panes.
@@ -2653,6 +2655,8 @@ pub struct AppView {
     backup_files: Vec<BackupFileInfo>,
     /// The 数据传输/同步 page's state.
     sync: sync::SyncState,
+    /// The ER diagram page's state.
+    er: er::ErState,
     /// The backup-list entry highlighted in the Backup main tab.
     backup_selected: Option<BackupSelection>,
     /// The open "new backup" dialog, if any.
@@ -3354,6 +3358,7 @@ mod design;
 mod design_view;
 mod dialogs;
 mod dump;
+mod er;
 mod export;
 mod extension_manager;
 mod file_dialog;
@@ -3755,6 +3760,7 @@ impl AppView {
                 sync.hide_same = settings.sync_hide_same;
                 sync
             },
+            er: er::ErState::default(),
             backup_selected: None,
             new_backup_dialog: None,
             restore_dialog: None,

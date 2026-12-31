@@ -198,6 +198,8 @@ impl AppView {
             } else if self.main_tab == MainTab::Sync {
                 main_zoom = true;
                 self.render_sync(cx)
+            } else if self.main_tab == MainTab::ErDiagram {
+                self.render_er(cx)
             } else if matches!(self.main_tab, MainTab::Functions | MainTab::Views)
                 && self.object_pane.is_none()
             {
@@ -316,6 +318,7 @@ impl AppView {
             MainTab::Queries => self.refresh_query_files_feedback(cx),
             MainTab::Backups => self.refresh_selected_backup(cx),
             MainTab::Sync => self.refresh_transfer_configs(cx),
+            MainTab::ErDiagram => self.reload_er(cx),
             MainTab::Tables | MainTab::Views | MainTab::Functions => {
                 let Some(pane) = self.object_pane.as_ref() else {
                     return;
