@@ -4,6 +4,13 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.3] - 2026-12-31
+
+### 新增
+
+- 连接导入：可直接导入 Navicat 导出的连接文件（`.ncx`），密码自动解开，SSH 隧道与 Oracle 的
+  SID / 服务名一并带过来。导出仍是本应用自己的 JSON 文件。
+
 ## [1.0.2] - 2026-12-29
 
 ### 变更
