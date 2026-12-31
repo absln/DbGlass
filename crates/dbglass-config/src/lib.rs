@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 const CURRENT_VERSION: u32 = 2;
 const PROFILES_FILE: &str = "connections.json";
-const SETTINGS_VERSION: u32 = 21;
+const SETTINGS_VERSION: u32 = 22;
 const SETTINGS_FILE: &str = "settings.json";
 /// The settings version that introduced 保留对象搜索 as a deliberate choice. Files written before
 /// it kept the old `false` default, so loading turns the switch on once; a file that version or
@@ -348,6 +348,10 @@ struct SettingsFile {
     /// `"<connection id>\u{1f}<database>\u{1f}<table>"` string.
     #[serde(default)]
     grid_field_layouts: BTreeMap<String, FieldLayout>,
+    /// Hand-placed ER diagram cards, keyed by `"<connection id>\u{1f}<database>"` and then by
+    /// `"schema.table"`, holding the card's offset from its laid-out position.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    er_layouts: BTreeMap<String, BTreeMap<String, (f32, f32)>>,
     /// Whether the grid header shows each column's comment under its name.
     #[serde(default)]
     grid_show_comments: bool,
@@ -511,6 +515,8 @@ pub struct AppSettings {
     pub database_remarks: BTreeMap<String, BTreeMap<String, String>>,
     /// The remembered field layout (字段筛选) per table grid, keyed by connection/database/table.
     pub grid_field_layouts: BTreeMap<String, FieldLayout>,
+    /// Hand-placed ER diagram cards, keyed by connection/database and then by `schema.table`.
+    pub er_layouts: BTreeMap<String, BTreeMap<String, (f32, f32)>>,
     /// Whether the grid header shows each column's comment under its name.
     pub grid_show_comments: bool,
     /// Whether the grid header shows each column's data type between its name and comment.
@@ -570,6 +576,7 @@ impl Default for AppSettings {
             connection_colors: BTreeMap::new(),
             database_remarks: BTreeMap::new(),
             grid_field_layouts: BTreeMap::new(),
+            er_layouts: BTreeMap::new(),
             grid_show_comments: false,
             grid_show_types: false,
             grid_auto_save: true,
@@ -1018,6 +1025,7 @@ impl ConfigStore {
             connection_colors: file.connection_colors,
             database_remarks: file.database_remarks,
             grid_field_layouts: file.grid_field_layouts,
+            er_layouts: file.er_layouts,
             grid_show_comments: file.grid_show_comments,
             grid_show_types: file.grid_show_types,
             grid_auto_save: file.grid_auto_save,
@@ -1064,6 +1072,7 @@ impl ConfigStore {
             connection_colors: settings.connection_colors.clone(),
             database_remarks: settings.database_remarks.clone(),
             grid_field_layouts: settings.grid_field_layouts.clone(),
+            er_layouts: settings.er_layouts.clone(),
             grid_show_comments: settings.grid_show_comments,
             grid_show_types: settings.grid_show_types,
             grid_auto_save: settings.grid_auto_save,

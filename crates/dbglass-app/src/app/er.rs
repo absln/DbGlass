@@ -273,6 +273,14 @@ pub(crate) struct ErState {
     pub origin: Rc<Cell<(f32, f32)>>,
     /// What the last export did, shown next to the toolbar's export buttons.
     pub note: Option<String>,
+    /// The column a link drag started from: (card index, column row).
+    pub link_from: Option<(usize, usize)>,
+    /// The pointer during a link drag, in diagram coordinates.
+    pub link_pointer: Option<(f32, f32)>,
+    /// A finished link drag waiting for confirmation: (from card, from column, to card, to column).
+    pub link_offer: Option<(usize, usize, usize, usize)>,
+    /// A foreign-key creation is in flight.
+    pub linking: bool,
     cache: ErCache,
 }
 
@@ -297,6 +305,10 @@ impl Default for ErState {
             neighbors_only: false,
             origin: Rc::new(Cell::new((0.0, 0.0))),
             note: None,
+            link_from: None,
+            link_pointer: None,
+            link_offer: None,
+            linking: false,
             cache: ErCache::default(),
         }
     }
@@ -375,6 +387,28 @@ fn neighbor_set(graph: &ErGraph, focus: usize) -> HashSet<usize> {
         }
     }
     set
+}
+
+/// Which card and column a diagram-space point falls on, for the link drag's drop test.
+fn column_at(
+    graph: &ErGraph,
+    boxes: &[(f32, f32, f32, f32)],
+    point: (f32, f32),
+) -> Option<(usize, usize)> {
+    boxes
+        .iter()
+        .enumerate()
+        .find(|(_, (x, y, width, height))| {
+            point.0 >= *x && point.0 <= *x + width && point.1 >= *y && point.1 <= *y + height
+        })
+        .and_then(|(index, (_, y, _, _))| {
+            let row = ((point.1 - y - ER_NODE_HEADER - ER_NODE_PAD) / ER_NODE_ROW).floor();
+            let columns = graph.tables.get(index).map(|table| table.columns.len())?;
+            if row < 0.0 || columns == 0 {
+                return None;
+            }
+            Some((index, (row as usize).min(columns - 1)))
+        })
 }
 
 /// The diagram as a standalone SVG (what 导出 SVG writes): the same boxes the canvas lays out, so the
@@ -545,6 +579,7 @@ impl AppView {
             self.er.error = None;
             self.er.loading = false;
             self.reset_er_layout();
+            self.seed_er_positions();
             cx.notify();
             return;
         }
@@ -675,6 +710,7 @@ impl AppView {
                         view.er.scope = Some(scope.clone());
                         view.er.error = None;
                         view.reset_er_layout();
+                        view.seed_er_positions();
                         view.er_pan_to_fit();
                     }
                     None => {
@@ -694,6 +730,45 @@ impl AppView {
         self.er.drag_node = None;
         self.er.hover = None;
         self.er.focus = None;
+        self.er.link_from = None;
+        self.er.link_pointer = None;
+        self.er.link_offer = None;
+    }
+
+    /// Restore the saved hand placement for the diagram now loaded, so reopening a database shows
+    /// the cards where they were left.
+    fn seed_er_positions(&mut self) {
+        let (Some(scope), Some(graph)) = (self.er.scope.clone(), self.er.graph.clone()) else {
+            return;
+        };
+        let profile = self
+            .connections
+            .get(scope.connection_index)
+            .map(|node| node.profile.id.clone())
+            .unwrap_or_default();
+        let saved = self.er_layout(&profile, &scope.database);
+        for (index, table) in graph.tables.iter().enumerate() {
+            if let Some(offset) = saved.get(&format!("{}.{}", table.schema, table.name)) {
+                self.er.positions.insert(index, *offset);
+            }
+        }
+    }
+
+    /// The diagram's saved layout and card positions both go: 重置 layout starts from the automatic
+    /// grid again, now and on the next visit.
+    fn clear_er_layout(&mut self) {
+        self.reset_er_layout();
+        let Some(scope) = self.er.scope.clone() else {
+            return;
+        };
+        let profile = self
+            .connections
+            .get(scope.connection_index)
+            .map(|node| node.profile.id.clone())
+            .unwrap_or_default();
+        self.er_layouts
+            .remove(&super::er_layout_key(&profile, &scope.database));
+        self.persist_settings();
     }
 
     /// Double-clicking a card opens that table in 表, like picking it in the tree.
@@ -882,6 +957,7 @@ impl AppView {
                 let weak = weak.clone();
                 move |_event: &ClickEvent, _window, cx: &mut App| {
                     let _ = weak.update(cx, |app, cx| {
+                        app.clear_er_layout();
                         app.er_pan_to_fit();
                         cx.notify();
                     });
@@ -1095,6 +1171,20 @@ impl AppView {
         }
         let line_color = theme.grid_line;
         let brand = theme.brand;
+        // The line being dragged out of a column, so the link target is visible before the drop.
+        let preview = match (self.er.link_from, self.er.link_pointer) {
+            (Some((node, row)), Some(pointer)) => Some((
+                (
+                    boxes[node].0 + boxes[node].2,
+                    boxes[node].1
+                        + ER_NODE_HEADER
+                        + ER_NODE_PAD
+                        + (row as f32 + 0.5) * ER_NODE_ROW,
+                ),
+                pointer,
+            )),
+            _ => None,
+        };
         let origin = self.er.origin.clone();
         let edge_layer = canvas(
             |_, _, _| (),
@@ -1125,7 +1215,28 @@ impl AppView {
         )
         .absolute()
         .inset_0();
-
+        let preview_layer = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _cx| {
+                let Some(((start_x, start_y), (to_x, to_y))) = preview else {
+                    return;
+                };
+                let mut path = PathBuilder::stroke(px(1.5 * zoom));
+                path.move_to(point(
+                    bounds.origin.x + px(pan.0 + start_x * zoom),
+                    bounds.origin.y + px(pan.1 + start_y * zoom),
+                ));
+                path.line_to(point(
+                    bounds.origin.x + px(pan.0 + to_x * zoom),
+                    bounds.origin.y + px(pan.1 + to_y * zoom),
+                ));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgba((brand << 8) | 0xcc));
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
         let mut cards = div().absolute().inset_0().overflow_hidden();
         for index in visible {
             let table = &tables[index];
@@ -1159,20 +1270,6 @@ impl AppView {
                 } else {
                     theme.brand
                 }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _window, _cx| {
-                        let (offset_x, offset_y) =
-                            this.er.positions.get(&index).copied().unwrap_or((0.0, 0.0));
-                        this.er.drag_node = Some((
-                            index,
-                            f32::from(event.position.x),
-                            f32::from(event.position.y),
-                            offset_x,
-                            offset_y,
-                        ));
-                    }),
-                )
                 .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
                     if event.click_count() >= 2 {
                         this.jump_from_er(index, cx);
@@ -1185,8 +1282,8 @@ impl AppView {
                     };
                     cx.notify();
                 }))
-                .child(
-                    div()
+                .child({
+                    let mut header = div()
                         .flex()
                         .flex_row()
                         .flex_none()
@@ -1194,6 +1291,7 @@ impl AppView {
                         .h(px(ER_NODE_HEADER * zoom))
                         .px(px(ER_NODE_PAD * zoom))
                         .gap_1()
+                        .cursor_move()
                         .bg(rgb(if table.placeholder {
                             theme.header_bg
                         } else {
@@ -1205,7 +1303,25 @@ impl AppView {
                             theme.text_muted
                         } else {
                             theme.text
-                        }))
+                        }));
+                    if !table.placeholder {
+                        // A card moves by its header, so its rows stay free for starting a link.
+                        header = header.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, _window, _cx| {
+                                let (offset_x, offset_y) =
+                                    this.er.positions.get(&index).copied().unwrap_or((0.0, 0.0));
+                                this.er.drag_node = Some((
+                                    index,
+                                    f32::from(event.position.x),
+                                    f32::from(event.position.y),
+                                    offset_x,
+                                    offset_y,
+                                ));
+                            }),
+                        );
+                    }
+                    header
                         .child(div().truncate().child(table.name.clone()))
                         .when(table.placeholder, |header| {
                             header.child(
@@ -1214,9 +1330,9 @@ impl AppView {
                                     .text_size(px(10.5 * zoom))
                                     .child(t!("er.placeholder").to_string()),
                             )
-                        }),
-                );
-            for column in &table.columns {
+                        })
+                });
+            for (row_index, column) in table.columns.iter().enumerate() {
                 let mut row = div()
                     .flex()
                     .flex_row()
@@ -1225,8 +1341,19 @@ impl AppView {
                     .h(px(ER_NODE_ROW * zoom))
                     .px(px(ER_NODE_PAD * zoom))
                     .gap_1()
+                    .cursor_pointer()
                     .text_size(px(11.0 * zoom))
                     .text_color(rgb(theme.text));
+                if !table.placeholder {
+                    row = row.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
+                            this.er.link_from = Some((index, row_index));
+                            this.er.drag_node = None;
+                            cx.notify();
+                        }),
+                    );
+                }
                 row = row.child(div().flex_none().w(px(12.0 * zoom)).when(column.primary_key, |slot| {
                     slot.child(
                         tree_icon("icons/primary_key.svg", theme.icon_tables).w(px(11.0 * zoom)),
@@ -1266,7 +1393,131 @@ impl AppView {
         }
 
         let hit_tables = tables.clone();
+        let drop_tables = tables.clone();
         let hit_origin = self.er.origin.clone();
+        let drop_origin = self.er.origin.clone();
+        // A finished link drag asks before it changes the target's schema.
+        let offer = self.er.link_offer.and_then(|(from, from_column, to, to_column)| {
+            let child = graph.tables.get(from)?;
+            let parent = graph.tables.get(to)?;
+            Some(format!(
+                "{}.{} → {}.{}",
+                child.name,
+                child.columns.get(from_column)?.name,
+                parent.name,
+                parent.columns.get(to_column)?.name
+            ))
+        });
+        let mut link_bar = div()
+            .absolute()
+            .left(px(16.0))
+            .top(px(16.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded(px(6.0))
+            .bg(rgb(theme.dialog_face))
+            .border_1()
+            .border_color(rgb(theme.border))
+            .text_size(px(12.0))
+            .text_color(rgb(theme.text))
+            .shadow_md()
+            .child(
+                div()
+                    .max_w(px(320.0))
+                    .truncate()
+                    .child(offer.clone().unwrap_or_default()),
+            )
+            .child(ui::button(
+                "er-link-create",
+                t!("er.create_fk").to_string(),
+                ButtonKind::Default,
+                theme,
+                {
+                    let weak = cx.weak_entity();
+                    move |_event: &ClickEvent, _window, cx: &mut App| {
+                        let _ = weak.update(cx, |app, cx| app.er_create_foreign_key(cx));
+                    }
+                },
+            ))
+            .child(ui::button(
+                "er-link-cancel",
+                t!("form.cancel").to_string(),
+                ButtonKind::Normal,
+                theme,
+                {
+                    let weak = cx.weak_entity();
+                    move |_event: &ClickEvent, _window, cx: &mut App| {
+                        let _ = weak.update(cx, |app, cx| {
+                            app.er.link_offer = None;
+                            cx.notify();
+                        });
+                    }
+                },
+            ));
+        if offer.is_none() {
+            link_bar = link_bar.hidden();
+        }
+        // Hovering (or a focused card) names the keys it takes part in, with their referential
+        // actions — the detail the canvas cannot draw.
+        let mut notes = div()
+            .absolute()
+            .left(px(16.0))
+            .bottom(px(16.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded(px(4.0))
+            .bg(rgb(theme.dialog_face))
+            .text_size(px(11.0))
+            .text_color(rgb(theme.text_muted));
+        let mut note_lines = 0usize;
+        if let Some(index) = highlighted
+            && let Some(table) = graph.tables.get(index)
+        {
+            for edge in &graph.edges {
+                if note_lines >= 3 {
+                    break;
+                }
+                if edge.from_schema == table.schema && edge.from_table == table.name {
+                    notes = notes.child(div().child(format!(
+                        "{} → {}.{}  ·  ON DELETE {}  ·  ON UPDATE {}",
+                        edge.from_columns.join(", "),
+                        edge.to_table,
+                        edge.to_columns.join(", "),
+                        if edge.on_delete.trim().is_empty() {
+                            "NO ACTION"
+                        } else {
+                            edge.on_delete.trim()
+                        },
+                        if edge.on_update.trim().is_empty() {
+                            "NO ACTION"
+                        } else {
+                            edge.on_update.trim()
+                        },
+                    )));
+                    note_lines += 1;
+                } else if edge.to_schema == table.schema && edge.to_table == table.name {
+                    notes = notes.child(div().child(format!(
+                        "{} . {} ← {}.{}",
+                        table.name,
+                        edge.to_columns.join(", "),
+                        edge.from_table,
+                        edge.from_columns.join(", "),
+                    )));
+                    note_lines += 1;
+                }
+            }
+        }
+        if note_lines == 0 {
+            notes = notes.hidden();
+        }
+        let note_strip = notes;
         div()
             .relative()
             .flex_1()
@@ -1313,6 +1564,11 @@ impl AppView {
                     (pointer.0 - origin_x - this.er.pan.0) / zoom,
                     (pointer.1 - origin_y - this.er.pan.1) / zoom,
                 );
+                if this.er.link_from.is_some() {
+                    this.er.link_pointer = Some(local);
+                    cx.notify();
+                    return;
+                }
                 let hit = layout(&ErGraph {
                     tables: hit_tables.clone(),
                     edges: Vec::new(),
@@ -1337,14 +1593,162 @@ impl AppView {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _event: &MouseUpEvent, _window, _cx| {
+                cx.listener(move |this, event: &MouseUpEvent, _window, cx| {
+                    let dragged = this.er.drag_node.take();
                     this.er.drag = None;
-                    this.er.drag_node = None;
+                    if let Some((index, _, _, _, _)) = dragged {
+                        // A finished card drag is remembered, so the diagram reopens as it was left.
+                        if let (Some((dx, dy)), Some(scope)) =
+                            (this.er.positions.get(&index).copied(), this.er.scope.clone())
+                        {
+                            if let (Some(table), Some(profile)) = (
+                                this.er
+                                    .graph
+                                    .as_ref()
+                                    .and_then(|graph| graph.tables.get(index))
+                                    .map(|table| format!("{}.{}", table.schema, table.name)),
+                                this.connections
+                                    .get(scope.connection_index)
+                                    .map(|node| node.profile.id.clone()),
+                            ) {
+                                this.set_er_layout(&profile, &scope.database, &table, (dx, dy));
+                            }
+                        }
+                    }
+                    let Some(from) = this.er.link_from.take() else {
+                        return;
+                    };
+                    this.er.link_pointer = None;
+                    let (origin_x, origin_y) = drop_origin.get();
+                    let zoom = this.er.zoom.max(0.01);
+                    let local = (
+                        (f32::from(event.position.x) - origin_x - this.er.pan.0) / zoom,
+                        (f32::from(event.position.y) - origin_y - this.er.pan.1) / zoom,
+                    );
+                    let boxes: Vec<(f32, f32, f32, f32)> = layout(&ErGraph {
+                        tables: drop_tables.clone(),
+                        edges: Vec::new(),
+                    })
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (x, y, width, height))| {
+                        let (dx, dy) =
+                            this.er.positions.get(&index).copied().unwrap_or((0.0, 0.0));
+                        (x + dx, y + dy, *width, *height)
+                    })
+                    .collect();
+                    let graph = ErGraph {
+                        tables: drop_tables.clone(),
+                        edges: Vec::new(),
+                    };
+                    this.er.link_offer = column_at(&graph, &boxes, local)
+                        .filter(|(node, _)| *node != from.0)
+                        .map(|(node, column)| (from.0, from.1, node, column));
+                    cx.notify();
                 }),
             )
             .child(edge_layer)
+            .child(preview_layer)
             .child(cards)
+            .child(note_strip)
+            .child(link_bar)
             .into_any_element()
+    }
+
+    /// Turn the pending link into a real foreign key: load the child table as the target has it,
+    /// add the key and let the driver's `save_table_schema` apply the `ALTER`.
+    fn er_create_foreign_key(&mut self, cx: &mut Context<'_, Self>) {
+        let Some((from, from_column, to, to_column)) = self.er.link_offer.take() else {
+            return;
+        };
+        let (Some(graph), Some(scope)) = (self.er.graph.clone(), self.er.scope.clone()) else {
+            return;
+        };
+        let (Some(child), Some(parent)) = (graph.tables.get(from), graph.tables.get(to)) else {
+            return;
+        };
+        let (Some(child_column), Some(parent_column)) = (
+            child.columns.get(from_column).map(|column| column.name.clone()),
+            parent.columns.get(to_column).map(|column| column.name.clone()),
+        ) else {
+            return;
+        };
+        if child.placeholder || parent.placeholder {
+            return;
+        }
+        let Some(connection) = self.connection_arc(scope.connection_index) else {
+            return;
+        };
+        let connection_for_save = connection.clone();
+        let table = child.name.clone();
+        let referred = parent.name.clone();
+        let referred_schema = if parent.schema == child.schema {
+            String::new()
+        } else {
+            parent.schema.clone()
+        };
+        let database = scope.database.clone();
+        let runtime = self.runtime.clone();
+        let key = dbglass_core::ForeignKeyDef {
+            name: format!("fk_{table}_{child_column}"),
+            columns: vec![child_column],
+            referenced_schema: referred_schema,
+            referenced_table: referred,
+            referenced_columns: vec![parent_column],
+            on_delete: String::new(),
+            on_update: String::new(),
+        };
+        self.er.linking = true;
+        self.er.note = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let database_for_read = database.clone();
+            let table_for_read = table.clone();
+            let loaded = runtime
+                .spawn(async move {
+                    connection
+                        .table_schema(&database_for_read, &table_for_read)
+                        .await
+                })
+                .await;
+            let outcome = match loaded {
+                Ok(Ok(original)) => {
+                    let mut modified = original.clone();
+                    modified.foreign_keys.push(key);
+                    let connection = connection_for_save.clone();
+                    let database = database.clone();
+                    let table = table.clone();
+                    match runtime
+                        .spawn(async move {
+                            connection
+                                .save_table_schema(&database, &table, Some(&original), &modified)
+                                .await
+                        })
+                        .await
+                    {
+                        Ok(Ok(())) => Ok(()),
+                        Ok(Err(error)) => Err(error.to_string()),
+                        Err(error) => Err(error.to_string()),
+                    }
+                }
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.er.linking = false;
+                match outcome {
+                    Ok(()) => {
+                        view.er.note = Some(t!("er.fk_created").to_string());
+                        view.reload_er(cx);
+                    }
+                    Err(error) => {
+                        view.er.note = Some(t!("er.fk_failed", error = error).to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 }
 
@@ -1478,6 +1882,33 @@ mod tests {
         assert!(boxes[2].1 >= boxes[0].1 + boxes[0].3);
         assert_eq!(boxes[2].0, boxes[0].0);
         assert!(boxes.iter().all(|(_, _, width, height)| *width > 0.0 && *height > 0.0));
+    }
+
+    #[test]
+    fn a_drop_lands_on_the_column_under_the_pointer() {
+        let loaded = vec![
+            table(
+                "users",
+                vec![column("id", true), column("email", false)],
+                Vec::new(),
+            ),
+            table("orders", vec![column("id", true)], Vec::new()),
+        ];
+        let graph = ErGraph::build("public", &loaded, false);
+        let boxes = layout(&graph);
+        // Middle of the users card's second row.
+        let users = 0usize;
+        let hit = column_at(
+            &graph,
+            &boxes,
+            (
+                boxes[users].0 + 20.0,
+                boxes[users].1 + ER_NODE_HEADER + ER_NODE_PAD + ER_NODE_ROW * 1.5,
+            ),
+        );
+        assert_eq!(hit, Some((users, 1)));
+        // Outside every card.
+        assert_eq!(column_at(&graph, &boxes, (-100.0, -100.0)), None);
     }
 
     #[test]

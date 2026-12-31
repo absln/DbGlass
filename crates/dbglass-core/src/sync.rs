@@ -84,6 +84,10 @@ pub struct SchemaChange {
     pub source_type: String,
     /// The target column's rendered type (empty for [`SchemaChangeKind::Added`]).
     pub target_type: String,
+    /// The object's full definition, so a reviewer can judge an index/constraint difference without
+    /// opening both DDL panes: the source and target definitions side by side, or the one that
+    /// exists for an added/removed object.
+    pub detail: String,
 }
 
 impl SchemaChange {
@@ -220,6 +224,7 @@ pub fn diff_columns(source: &[ColumnDef], target: &[ColumnDef]) -> Vec<SchemaCha
                 column: column.name.clone(),
                 source_type: column_type_text(column),
                 target_type: String::new(),
+                detail: String::new(),
             }),
             Some(existing) => {
                 let source_type = column_type_text(column);
@@ -248,6 +253,7 @@ pub fn diff_columns(source: &[ColumnDef], target: &[ColumnDef]) -> Vec<SchemaCha
                         // comment-only difference otherwise reads `varchar(200) → varchar(200)`.
                         source_type: column_difference(column, existing, &source_type),
                         target_type: column_difference(existing, column, &target_type),
+                        detail: String::new(),
                     });
                 }
             }
@@ -263,6 +269,7 @@ pub fn diff_columns(source: &[ColumnDef], target: &[ColumnDef]) -> Vec<SchemaCha
                 column: column.name.clone(),
                 source_type: String::new(),
                 target_type: column_type_text(column),
+                detail: String::new(),
             });
         }
     }
@@ -284,6 +291,7 @@ pub fn diff_schema(source: &TableSchema, target: &TableSchema) -> Vec<SchemaChan
         &target.indexes,
         |index| index.name.clone(),
         |index| !index.primary,
+        index_text,
         "INDEX",
         &mut changes,
     );
@@ -292,6 +300,7 @@ pub fn diff_schema(source: &TableSchema, target: &TableSchema) -> Vec<SchemaChan
         &target.unique_keys,
         |key| key.name.clone(),
         |_| true,
+        unique_key_text,
         "UNIQUE",
         &mut changes,
     );
@@ -300,6 +309,7 @@ pub fn diff_schema(source: &TableSchema, target: &TableSchema) -> Vec<SchemaChan
         &target.checks,
         |check| check.name.clone(),
         |_| true,
+        check_text,
         "CHECK",
         &mut changes,
     );
@@ -308,6 +318,7 @@ pub fn diff_schema(source: &TableSchema, target: &TableSchema) -> Vec<SchemaChan
         &target.foreign_keys,
         |key| key.name.clone(),
         |_| true,
+        foreign_key_text,
         "FOREIGN KEY",
         &mut changes,
     );
@@ -316,6 +327,7 @@ pub fn diff_schema(source: &TableSchema, target: &TableSchema) -> Vec<SchemaChan
         &target.excludes,
         |exclude| exclude.name.clone(),
         |_| true,
+        exclude_text,
         "EXCLUDE",
         &mut changes,
     );
@@ -324,6 +336,7 @@ pub fn diff_schema(source: &TableSchema, target: &TableSchema) -> Vec<SchemaChan
         &target.rules,
         |rule| rule.name.clone(),
         |_| true,
+        rule_text,
         "RULE",
         &mut changes,
     );
@@ -333,6 +346,11 @@ pub fn diff_schema(source: &TableSchema, target: &TableSchema) -> Vec<SchemaChan
             column: "PARTITIONING".to_string(),
             source_type: String::new(),
             target_type: String::new(),
+            detail: format!(
+                "{} → {}",
+                none_if_empty(source.partitioning.trim()),
+                none_if_empty(target.partitioning.trim())
+            ),
         });
     }
     // `AUTO_INCREMENT` is a counter, not a definition: the server may report a different next
@@ -344,17 +362,26 @@ pub fn diff_schema(source: &TableSchema, target: &TableSchema) -> Vec<SchemaChan
             column: "OPTIONS".to_string(),
             source_type: String::new(),
             target_type: String::new(),
+            detail: format!(
+                "{} → {}",
+                table_options_text(&source.options),
+                table_options_text(&target.options)
+            ),
         });
     }
     changes
 }
 
 /// Add one entry per added, removed or changed named object.
+///
+/// `render` turns an object into its definition text so the change carries what actually differs
+/// (`INDEX `idx` (a, b) → INDEX `idx` (a, b, c)`), not just the object's name.
 fn diff_named<T: PartialEq>(
     source: &[T],
     target: &[T],
     name: impl Fn(&T) -> String,
     include: impl Fn(&T) -> bool,
+    render: impl Fn(&T) -> String,
     label: &str,
     changes: &mut Vec<SchemaChange>,
 ) {
@@ -368,12 +395,14 @@ fn diff_named<T: PartialEq>(
                 column: format!("{label} `{item_name}`"),
                 source_type: String::new(),
                 target_type: String::new(),
+                detail: render(item),
             }),
             Some(existing) if *existing != *item => changes.push(SchemaChange {
                 kind: SchemaChangeKind::Modified,
                 column: format!("{label} `{item_name}`"),
                 source_type: String::new(),
                 target_type: String::new(),
+                detail: format!("{} → {}", render(existing), render(item)),
             }),
             Some(_) => {}
         }
@@ -386,9 +415,100 @@ fn diff_named<T: PartialEq>(
                 column: format!("{label} `{item_name}`"),
                 source_type: String::new(),
                 target_type: String::new(),
+                detail: render(item),
             });
         }
     }
+}
+
+fn none_if_empty(text: &str) -> String {
+    if text.is_empty() {
+        "(none)".to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// `engine=InnoDB charset=utf8mb4 collate=utf8mb4_bin comment='orders'`, for the OPTIONS entry.
+fn table_options_text(options: &TableOptions) -> String {
+    let mut parts = Vec::new();
+    for (label, value) in [
+        ("engine", &options.engine),
+        ("charset", &options.charset),
+        ("collation", &options.collation),
+        ("comment", &options.comment),
+    ] {
+        if !value.trim().is_empty() {
+            parts.push(format!("{label}={}", value.trim()));
+        }
+    }
+    if parts.is_empty() {
+        "(none)".to_string()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// The index's definition, e.g. `INDEX `idx_orders_user` (user_id DESC) unique BTREE`.
+fn index_text(index: &crate::model::IndexDef) -> String {
+    let columns: Vec<String> = index
+        .columns
+        .iter()
+        .map(|column| {
+            let mut text = column.name.clone();
+            if !column.prefix_length.trim().is_empty() {
+                text.push_str(&format!("({})", column.prefix_length.trim()));
+            }
+            if column.descending {
+                text.push_str(" DESC");
+            }
+            text
+        })
+        .collect();
+    let mut text = format!("INDEX `{}` ({})", index.name, columns.join(", "));
+    if index.unique {
+        text.push_str(" unique");
+    }
+    if !index.index_type.trim().is_empty() {
+        text.push_str(&format!(" {}", index.index_type.trim()));
+    }
+    text
+}
+
+fn unique_key_text(key: &crate::model::UniqueKeyDef) -> String {
+    format!("UNIQUE `{}` ({})", key.name, key.columns.join(", "))
+}
+
+fn check_text(check: &crate::model::CheckDef) -> String {
+    format!("CHECK `{}` ({})", check.name, check.expression.trim())
+}
+
+fn foreign_key_text(key: &crate::model::ForeignKeyDef) -> String {
+    let mut text = format!(
+        "FOREIGN KEY `{}` ({}) → {}({})",
+        key.name,
+        key.columns.join(", "),
+        if key.referenced_schema.trim().is_empty() {
+            key.referenced_table.clone()
+        } else {
+            format!("{}.{}", key.referenced_schema.trim(), key.referenced_table)
+        },
+        key.referenced_columns.join(", ")
+    );
+    for (label, action) in [("on delete", &key.on_delete), ("on update", &key.on_update)] {
+        if !action.trim().is_empty() && !action.eq_ignore_ascii_case("NO ACTION") {
+            text.push_str(&format!(" {label} {}", action.trim()));
+        }
+    }
+    text
+}
+
+fn exclude_text(exclude: &crate::model::ExcludeDef) -> String {
+    format!("EXCLUDE `{}` {}", exclude.name, exclude.definition.trim())
+}
+
+fn rule_text(rule: &crate::model::RuleDef) -> String {
+    format!("RULE `{}` {}", rule.name, rule.definition.trim())
 }
 
 /// Whether two tables' storage options differ in a way a sync can apply. The auto-increment
@@ -1088,6 +1208,49 @@ mod tests {
         let mut other = target.clone();
         other.options.auto_increment = "99".to_string();
         assert!(diff_schema(&other, &target).is_empty());
+    }
+
+    #[test]
+    fn a_changed_object_carries_both_of_its_definitions() {
+        use crate::model::{IndexColumnDef, IndexDef};
+
+        let mut source = TableSchema {
+            columns: vec![ColumnDef {
+                name: "id".to_string(),
+                data_type: "int".to_string(),
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        source.indexes.push(IndexDef {
+            name: "idx_name".to_string(),
+            columns: vec![
+                IndexColumnDef {
+                    name: "name".to_string(),
+                    ..Default::default()
+                },
+                IndexColumnDef {
+                    name: "role".to_string(),
+                    descending: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        let mut target = source.clone();
+        target.indexes[0].columns.pop();
+
+        let changes = diff_schema(&source, &target);
+        let index = changes
+            .iter()
+            .find(|change| change.column == "INDEX `idx_name`")
+            .expect("index change");
+        assert_eq!(index.kind, SchemaChangeKind::Modified);
+        assert_eq!(
+            index.detail,
+            "INDEX `idx_name` (name) → INDEX `idx_name` (name, role DESC)"
+        );
     }
 
     #[test]

@@ -30,9 +30,9 @@ use std::time::{Duration, Instant};
 
 use dbglass_core::{
     CellValue, ColumnInfo, DataDiff, FilterCondition, FilterNode, FilterOperator, ObjectKind,
-    PageRequest, RowChange, RowChangeKind, SchemaChange, SortColumn, TableSchema, TransferMode,
-    delete_row_change, diff_rows, diff_schema, insert_row_change, map_schema, map_table_name,
-    render_change_sql, update_row_change, usable_key_columns,
+    PageRequest, RowChange, RowChangeKind, SchemaChange, SchemaChangeKind, SortColumn, TableSchema,
+    TransferMode, column_type_text, delete_row_change, diff_rows, diff_schema, insert_row_change,
+    map_schema, map_table_name, render_change_sql, update_row_change, usable_key_columns,
 };
 
 use futures_util::StreamExt;
@@ -539,6 +539,11 @@ pub(super) struct SyncState {
     /// Whether the script carries the data half. A mode with a data stage can be generated as
     /// structure-only without switching modes.
     pub script_include_data: bool,
+    /// Whether the script's statements are made re-runnable (`IF NOT EXISTS` / `IF EXISTS`) where
+    /// the target engine supports it.
+    pub script_idempotent: bool,
+    /// Whether the script carries a `Down` section that undoes the `Up` section's structure changes.
+    pub script_rollback: bool,
     /// Bumped whenever a script is started or invalidated, so a stale generation task cannot write
     /// its result over a newer comparison's.
     pub migration_token: u64,
@@ -661,6 +666,8 @@ impl SyncState {
             migration_note: None,
             migration_loading: false,
             script_include_data: true,
+            script_idempotent: false,
+            script_rollback: false,
             migration_token: 0,
             pending_tables: None,
             pending_selected: None,
@@ -1271,6 +1278,8 @@ impl AppView {
         let include_data = mode.uses_data() && self.sync.script_include_data;
         let dialect = self.driver_dialect(target_index);
         let transaction = migration_transaction_statements(dialect);
+        let idempotent = self.sync.script_idempotent;
+        let rollback = self.sync.script_rollback && mode.uses_schema();
         let header = migration_header(
             mode,
             &self.sync_scope_label(true),
@@ -1329,6 +1338,24 @@ impl AppView {
                 &build_migration_script(&header, &entries),
                 transaction,
             );
+            let script = if idempotent {
+                idempotent_script(&script, dialect)
+            } else {
+                script
+            };
+            let script = if rollback {
+                let mut down = String::new();
+                for plan in plans.iter().rev() {
+                    let created = mode.uses_schema() && !plan.in_target;
+                    down.push_str(&format!("\n-- table: {}\n", plan.name));
+                    rollback_table_section(plan, created, dialect, &mut down);
+                }
+                format!(
+                    "-- ==== Down: undoes the structure changes above ====\n{script}\n-- ==== Down ====\n{down}"
+                )
+            } else {
+                script
+            };
             let _ = this.update(cx, |view, cx| {
                 // A newer comparison (or a reopened configuration) owns the overlay now; this
                 // generation's script is stale and must not land on top of it.
@@ -3131,7 +3158,11 @@ impl AppView {
         } else if same_engine {
             Some(connection.table_schema_sql(database, target_name, target_schema, &mapped))
         } else {
-            None
+            // The target already has this table and the two engines' type systems cannot be compared
+            // textually: hand the driver the mapped definition and comment the resulting `ALTER`
+            // out, so it is a draft to review rather than something a run applies blind.
+            let draft = connection.table_schema_sql(database, target_name, target_schema, &mapped);
+            Some(cross_engine_draft(&draft, dialect))
         }
     }
 
@@ -3966,6 +3997,48 @@ impl AppView {
                                         .child(t!("sync.migration.include_data").to_string()),
                                 ),
                         )
+                    })
+                    .when(self.sync.mode.uses_schema() && !loading, |panel| {
+                        let mut options = div().flex().flex_row().flex_none().items_center().gap_4();
+                        for (id, label, on) in [
+                            (
+                                "sync-migration-idempotent",
+                                t!("sync.migration.idempotent").to_string(),
+                                self.sync.script_idempotent,
+                            ),
+                            (
+                                "sync-migration-rollback",
+                                t!("sync.migration.rollback").to_string(),
+                                self.sync.script_rollback,
+                            ),
+                        ] {
+                            options = options.child(
+                                div()
+                                    .id(SharedString::from(id))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                                        if id == "sync-migration-rollback" {
+                                            this.sync.script_rollback = !this.sync.script_rollback;
+                                        } else {
+                                            this.sync.script_idempotent =
+                                                !this.sync.script_idempotent;
+                                        }
+                                        this.generate_migration_sql(cx);
+                                    }))
+                                    .child(checkbox_box(on, theme))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(label),
+                                    ),
+                            );
+                        }
+                        panel.child(options)
                     })
                     .when(note.is_some(), |panel| {
                         panel.child(
@@ -5393,16 +5466,61 @@ impl AppView {
                 cx,
             ));
         // The changed lines are marked directly in the DDL panes; the old list of change summaries
-        // above them only repeated what the red/green lines already show.
-        div()
+        // above them only repeated what the red/green lines already show. Only object-level entries
+        // (indexes, constraints, options) get a strip, because their definition is not readable from
+        // two DDL texts side by side.
+        let details: Vec<(String, String)> = schema_changes
+            .iter()
+            .filter(|change| !change.detail.is_empty())
+            .take(4)
+            .map(|change| (change.summary(), change.detail.clone()))
+            .collect();
+        let mut page = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h(px(0.0))
             .w_full()
             .overflow_hidden()
-            .child(body)
-            .into_any_element()
+            .child(body);
+        if !details.is_empty() {
+            let mut strip = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .border_t_1()
+                .border_color(rgb(theme.border))
+                .bg(rgb(theme.header_bg));
+            for (summary, detail) in details {
+                strip = strip.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(11.5))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(rgb(theme.text))
+                                .child(summary),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .text_color(rgb(theme.text_muted))
+                                .child(detail),
+                        ),
+                );
+            }
+            page = page.child(strip);
+        }
+        page.into_any_element()
     }
 
     /// One side of the 结构比对 tab: a title bar over a read-only DDL editor.
@@ -7030,6 +7148,188 @@ fn migration_header(
     ]
 }
 
+/// Comment a cross-engine `ALTER` out and say why: the statement text was produced by mapping the
+/// source's types onto the target engine, which is a draft — every column it touches may already
+/// agree with the target, and a wrong type mapping would be silent data damage.
+fn cross_engine_draft(sql: &str, dialect: DriverDialect) -> String {
+    if sql.trim().is_empty() {
+        return String::new();
+    }
+    let mut out = format!(
+        "-- review: cross-engine draft for {dialect:?}; the types were mapped onto the target's, so \
+check each statement before uncommenting\n"
+    );
+    for line in sql.trim_end().lines() {
+        if line.trim().is_empty() {
+            out.push('\n');
+        } else {
+            out.push_str("-- ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Whether the engine accepts `CREATE ... IF NOT EXISTS` / `DROP ... IF EXISTS`. Oracle, SQL Server
+/// and ClickHouse either reject the clause or spell it differently, so an idempotent script leaves
+/// their statements alone.
+fn supports_if_exists(dialect: DriverDialect) -> bool {
+    matches!(
+        dialect,
+        DriverDialect::Mysql | DriverDialect::Postgres | DriverDialect::Sqlite | DriverDialect::DuckDb
+    )
+}
+
+/// Make the script re-runnable: guard each `CREATE TABLE` / `DROP INDEX` with the `IF [NOT] EXISTS`
+/// clause its engine understands.
+fn idempotent_script(script: &str, dialect: DriverDialect) -> String {
+    if !supports_if_exists(dialect) {
+        return script.to_string();
+    }
+    let mut out = String::with_capacity(script.len() + 64);
+    for line in script.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let indent = &line[..line.len() - trimmed.len()];
+        let ends_with_newline = trimmed.ends_with('\n');
+        let trimmed = trimmed.trim_end_matches('\n');
+        let lowered = trimmed.to_ascii_lowercase();
+        out.push_str(indent);
+        if lowered.starts_with("create table if not exists ") {
+            out.push_str(trimmed);
+        } else if let Some(rest) = trimmed
+            .get("create table ".len()..)
+            .filter(|_| lowered.starts_with("create table "))
+        {
+            out.push_str("CREATE TABLE IF NOT EXISTS ");
+            out.push_str(rest);
+        } else if lowered.starts_with("drop index if exists ") {
+            out.push_str(trimmed);
+        } else if let Some(rest) = trimmed
+            .get("drop index ".len()..)
+            .filter(|_| lowered.starts_with("drop index "))
+        {
+            out.push_str("DROP INDEX IF EXISTS ");
+            out.push_str(rest);
+        } else {
+            out.push_str(trimmed);
+        }
+        if ends_with_newline {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The `Down` half of one table: the statements that undo what the `Up` half does to its structure.
+///
+/// A table the script creates is simply dropped. For an existing table every column change is
+/// reversed (a dropped column is re-added from the target's own definition, a changed type is
+/// restored from it), while named objects can only be listed: their previous definition is no
+/// longer available, so restoring them stays the reviewer's job.
+fn rollback_table_section(
+    plan: &SyncPlan,
+    created: bool,
+    dialect: DriverDialect,
+    out: &mut String,
+) {
+    let table = dialect.quote_table_name(&plan.target_name);
+    if created {
+        out.push_str(&format!("DROP TABLE IF EXISTS {table};\n"));
+        return;
+    }
+    let Some(target) = plan.target_schema.as_ref() else {
+        return;
+    };
+    let column = |name: &str| {
+        target
+            .columns
+            .iter()
+            .find(|column| column.name.eq_ignore_ascii_case(name))
+    };
+    let mut statements = 0usize;
+    for change in &plan.schema_changes {
+        match change.kind {
+            SchemaChangeKind::Added => {
+                if column(&change.column).is_none() {
+                    out.push_str(&format!(
+                        "ALTER TABLE {table} DROP COLUMN {};\n",
+                        dialect.quote_identifier(&change.column)
+                    ));
+                    statements += 1;
+                } else {
+                    out.push_str(&format!(
+                        "-- cannot be undone automatically: {}\n",
+                        change.summary()
+                    ));
+                }
+            }
+            SchemaChangeKind::Removed | SchemaChangeKind::Modified => {
+                let Some(previous) = column(&change.column) else {
+                    out.push_str(&format!(
+                        "-- cannot be undone automatically: {}\n",
+                        change.summary()
+                    ));
+                    continue;
+                };
+                // The script dropped this column, so the reverse re-adds it; a changed column is put
+                // back to its previous definition instead.
+                let restored = if change.kind == SchemaChangeKind::Removed {
+                    Some(format!(
+                        "ALTER TABLE {table} ADD COLUMN {};\n",
+                        column_definition(dialect, previous)
+                    ))
+                } else {
+                    restore_column(dialect, &table, previous)
+                };
+                match restored {
+                    Some(statement) => out.push_str(&statement),
+                    None => out.push_str(&format!(
+                        "-- {dialect:?} cannot change a column's definition; rebuild the table to undo {}\n",
+                        change.summary()
+                    )),
+                }
+                statements += 1;
+            }
+        }
+    }
+    if statements == 0 && plan.schema_changes.is_empty() {
+        out.push_str("-- no structure change\n");
+    }
+}
+
+/// `name type [NOT NULL]`, as both an `ADD COLUMN` and a `MODIFY` body read it.
+fn column_definition(dialect: DriverDialect, column: &dbglass_core::ColumnDef) -> String {
+    format!(
+        "{} {}{}",
+        dialect.quote_identifier(&column.name),
+        column_type_text(column),
+        if column.nullable { "" } else { " NOT NULL" }
+    )
+}
+
+/// The statement that puts `column` back the way the target had it.
+fn restore_column(
+    dialect: DriverDialect,
+    table: &str,
+    column: &dbglass_core::ColumnDef,
+) -> Option<String> {
+    let name = dialect.quote_identifier(&column.name);
+    let definition = column_definition(dialect, column);
+    let statement = match dialect {
+        DriverDialect::Mysql | DriverDialect::ClickHouse => {
+            format!("ALTER TABLE {table} MODIFY COLUMN {definition};")
+        }
+        DriverDialect::Oracle => format!("ALTER TABLE {table} MODIFY ({definition});"),
+        DriverDialect::Sqlite => return None,
+        DriverDialect::Postgres | DriverDialect::SqlServer | DriverDialect::DuckDb
+        | DriverDialect::Generic => {
+            format!("ALTER TABLE {table} ALTER COLUMN {} TYPE {};", name, column_type_text(column))
+        }
+    };
+    Some(format!("{statement}\n"))
+}
+
 fn build_migration_script(header: &[String], entries: &[(String, String)]) -> String {
     let mut out = String::new();
     for line in header {
@@ -7932,6 +8232,7 @@ mod tests {
                 column: "mfa".to_string(),
                 source_type: "varchar(64)".to_string(),
                 target_type: String::new(),
+                detail: String::new(),
             }],
         )];
         let header = migration_header(
@@ -7983,6 +8284,85 @@ mod tests {
         let (source_lines, target_lines) = ddl_line_marks("a\nb", "a\na");
         assert_eq!(source_lines[1].1, LineMark::Add);
         assert_eq!(target_lines[1].1, LineMark::Del);
+    }
+
+    #[test]
+    fn idempotent_scripts_only_guard_statements_the_engine_understands() {
+        let script = "CREATE TABLE `users` (\n  `id` bigint\n);\nDROP INDEX `idx` ON `users`;\n";
+        let mysql = idempotent_script(script, DriverDialect::Mysql);
+        assert!(mysql.contains("CREATE TABLE IF NOT EXISTS `users`"));
+        assert!(mysql.contains("DROP INDEX IF EXISTS `idx`"));
+        assert!(mysql.ends_with('\n'));
+        // Oracle has no such clause, so its script is left exactly as generated.
+        assert_eq!(idempotent_script(script, DriverDialect::Oracle), script);
+        // Running it twice must not double the clause.
+        assert_eq!(
+            idempotent_script(&idempotent_script(script, DriverDialect::Mysql), DriverDialect::Mysql),
+            mysql
+        );
+    }
+
+    #[test]
+    fn the_rollback_section_undoes_what_the_script_adds() {
+        let mut target_schema = TableSchema {
+            columns: vec![dbglass_core::ColumnDef {
+                name: "legacy".to_string(),
+                data_type: "varchar".to_string(),
+                length: "32".to_string(),
+                nullable: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        target_schema.columns.push(dbglass_core::ColumnDef {
+            name: "id".to_string(),
+            data_type: "int".to_string(),
+            nullable: false,
+            ..Default::default()
+        });
+        let mut created = plan("fresh", Vec::new());
+        created.in_target = false;
+        let mut existing = plan(
+            "users",
+            vec![
+                SchemaChange {
+                    kind: SchemaChangeKind::Added,
+                    column: "mfa".to_string(),
+                    source_type: "varchar(64)".to_string(),
+                    target_type: String::new(),
+                    detail: String::new(),
+                },
+                SchemaChange {
+                    kind: SchemaChangeKind::Removed,
+                    column: "legacy".to_string(),
+                    source_type: String::new(),
+                    target_type: "varchar(32)".to_string(),
+                    detail: String::new(),
+                },
+            ],
+        );
+        existing.target_schema = Some(target_schema);
+
+        let mut out = String::new();
+        rollback_table_section(&created, true, DriverDialect::Mysql, &mut out);
+        assert_eq!(out, "DROP TABLE IF EXISTS `fresh`;\n");
+
+        let mut out = String::new();
+        rollback_table_section(&existing, false, DriverDialect::Mysql, &mut out);
+        assert!(out.contains("ALTER TABLE `users` DROP COLUMN `mfa`;"));
+        assert!(out.contains("ALTER TABLE `users` ADD COLUMN `legacy` varchar(32);"), "{out}");
+    }
+
+    #[test]
+    fn a_cross_engine_alter_is_a_commented_draft() {
+        let draft = cross_engine_draft(
+            "ALTER TABLE `users` MODIFY COLUMN `id` bigint;",
+            DriverDialect::Mysql,
+        );
+        assert!(draft.starts_with("-- review:"));
+        assert!(draft.contains("-- ALTER TABLE `users` MODIFY COLUMN `id` bigint;"));
+        // Nothing to draft stays empty rather than a bare header.
+        assert_eq!(cross_engine_draft("  \n", DriverDialect::Mysql), "");
     }
 
     #[test]

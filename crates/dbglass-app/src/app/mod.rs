@@ -2900,6 +2900,9 @@ pub struct AppView {
     /// The remembered field layout (字段筛选) per table grid, keyed by connection/database/table,
     /// persisted in settings.
     grid_field_layouts: BTreeMap<String, FieldLayout>,
+    /// The remembered ER diagram card offsets, keyed by connection/database and then by
+    /// `schema.table`, persisted in settings.
+    er_layouts: BTreeMap<String, BTreeMap<String, (f32, f32)>>,
     /// The user's keymap overrides (command id -> keystrokes), edited on the Options window's
     /// 快捷键 page; see [`keymap`].
     shortcuts: BTreeMap<String, Vec<String>>,
@@ -3919,6 +3922,7 @@ impl AppView {
             grid_show_types: settings.grid_show_types,
             grid_auto_save: settings.grid_auto_save,
             grid_field_layouts: settings.grid_field_layouts.clone(),
+            er_layouts: settings.er_layouts.clone(),
             shortcuts: settings.shortcuts.clone(),
             preserve_object_search: settings.preserve_object_search,
             restore_session: settings.restore_session,
@@ -4558,6 +4562,7 @@ impl AppView {
             connection_colors: self.connection_colors.clone(),
             database_remarks: self.database_remarks.clone(),
             grid_field_layouts: self.grid_field_layouts.clone(),
+            er_layouts: self.er_layouts.clone(),
             grid_show_comments: self.grid_show_comments,
             grid_show_types: self.grid_show_types,
             grid_auto_save: self.grid_auto_save,
@@ -4648,6 +4653,37 @@ impl AppView {
         }
         self.persist_settings();
         true
+    }
+
+    /// The card offsets the user placed on one database's ER diagram, keyed by `schema.table`.
+    pub(super) fn er_layout(
+        &self,
+        connection_id: &str,
+        database: &str,
+    ) -> BTreeMap<String, (f32, f32)> {
+        self.er_layouts
+            .get(&er_layout_key(connection_id, database))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Remember one card's offset, so the diagram reopens the way it was left.
+    pub(super) fn set_er_layout(
+        &mut self,
+        connection_id: &str,
+        database: &str,
+        table: &str,
+        offset: (f32, f32),
+    ) {
+        let layout = self
+            .er_layouts
+            .entry(er_layout_key(connection_id, database))
+            .or_default();
+        if layout.get(table) == Some(&offset) {
+            return;
+        }
+        layout.insert(table.to_string(), offset);
+        self.persist_settings();
     }
 
     /// The SQL editor's font family (the built-in default when the setting is empty).
@@ -6170,6 +6206,11 @@ pub(super) fn format_file_time(time: std::time::SystemTime) -> String {
 /// an identifier, so it keeps the three parts apart even when a name contains the others' characters.
 fn field_layout_key(connection_id: &str, database: &str, table: &str) -> String {
     format!("{connection_id}\u{1f}{database}\u{1f}{table}")
+}
+
+/// One ER diagram's saved card offsets: a connection profile and a database.
+fn er_layout_key(connection_id: &str, database: &str) -> String {
+    format!("{connection_id}\u{1f}{database}")
 }
 
 /// Collapse free text (routine/table comments, which may contain newlines) into one line for a
