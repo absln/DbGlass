@@ -324,6 +324,9 @@ const ER_ROW_GAP: f32 = 44.0;
 const ER_MIN_ZOOM: f32 = 0.4;
 const ER_MAX_ZOOM: f32 = 1.8;
 
+type ErBox = (f32, f32, f32, f32);
+type ErLine = (ErBox, ErBox, bool);
+
 /// One card's box `(x, y, width, height)` in diagram units: a grid, wide cards in the leading
 /// columns, so a diagram of a few dozen tables still reads at one glance.
 fn layout(graph: &ErGraph) -> Vec<(f32, f32, f32, f32)> {
@@ -345,9 +348,8 @@ fn layout(graph: &ErGraph) -> Vec<(f32, f32, f32, f32)> {
                     + graph.tables[index].columns.len() as f32 * ER_NODE_ROW
             })
             .fold(0.0f32, f32::max);
-        for index in row_start..row_end {
-            let column = index - row_start;
-            boxes[index] = (
+        for (column, slot) in boxes[row_start..row_end].iter_mut().enumerate() {
+            *slot = (
                 column as f32 * (ER_NODE_WIDTH + ER_COLUMN_GAP),
                 top,
                 ER_NODE_WIDTH,
@@ -1134,7 +1136,7 @@ impl AppView {
             .filter(|index| !self.er.neighbors_only || nearby.contains(index))
             .collect();
 
-        let mut lines: Vec<((f32, f32, f32, f32), (f32, f32, f32, f32), bool)> = Vec::new();
+        let mut lines: Vec<ErLine> = Vec::new();
         for edge in &graph.edges {
             let from = tables.iter().position(|table| {
                 table.schema == edge.from_schema && table.name == edge.from_table
