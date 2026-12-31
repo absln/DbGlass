@@ -3,7 +3,7 @@
   "releases": [
     {
       "version": "1.0.5",
-      "date": "2026-12-31T10:15:02Z",
+      "date": "2026-12-31T11:42:01Z",
       "assets": [
         {
           "name": "DbGlass-1.0.5-linux-arm64.tar.gz",
@@ -14,6 +14,16 @@
           "name": "DbGlass-1.0.5-linux-x64.tar.gz",
           "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.5/DbGlass-1.0.5-linux-x64.tar.gz",
           "digest": "sha256:a3640e14cd82f3ffcc300ceb3986ef5da40629fdd40812afaefa4a26f1e639d7"
+        },
+        {
+          "name": "DbGlass-1.0.5-macos-arm64.tar.gz",
+          "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.5/DbGlass-1.0.5-macos-arm64.tar.gz",
+          "digest": "sha256:224e8332710616d7b9d6063ff070722b81c20eef4e866b560e621589f31bc6e8"
+        },
+        {
+          "name": "DbGlass-1.0.5-macos-x64.tar.gz",
+          "url": "https://cnb.cool/absln/dbglass/-/releases/download/v1.0.5/DbGlass-1.0.5-macos-x64.tar.gz",
+          "digest": "sha256:f8571683bb04e36b822166096976630f31814e2bb7fd143ceabe6e1591048151"
         },
         {
           "name": "DbGlass-1.0.5-windows-arm64.zip",
