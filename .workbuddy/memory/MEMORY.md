@@ -12,5 +12,5 @@
 - **文档统一为中文**：只保留中文文档，无英文 `CHANGELOG.md`、无语言切换链接。
 - **分发统一为 GitHub + CNB 双镜像**，产物统一在 `dist/`（.gitignore 忽略），契约见 `docs/RELEASE.md`；清单 `latest.json` / `latest-gitee.json`。
 - **跨平台**：Windows / Linux / macOS 主流系统（x64 + arm64，macOS 为 ad-hoc 签名 `.app`）。
-- **底座层复用**：FastCompare / DbGlass / MarkDocs 三仓共用同一套基础架构（crate 分层、版本真源、打包步骤、清单格式、CI/release 作业逐字节相同，各仓只改 workflow 的 `env` 与 Package 步骤里的名字）。用户认可该定位。
+- **底座层复用**：FastCompare / DbGlass / MarkDocs 三仓共用同一套基础架构（crate 分层、版本真源、打包脚本、清单格式、CI/release 作业逐字节相同，各仓只改 `scripts/release.ps1` 的 `$cfg` 与 workflow 的 `env`）。用户认可该定位。
 - **差异化方向**：国产与老版本数据库兼容（MySQL 5.1+、MongoDB 3.6、SQLCipher 3、UDAL/TeleDB、OceanBase/MyCat、达梦 ODBC 等）。

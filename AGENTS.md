@@ -1378,6 +1378,25 @@ shadcn chrome described above. Implemented today:
     (MySQL 5.7/8.0/8.4, MariaDB 10.6/11.4, PostGIS 12/15/17, SQL Server 2017/2019/2022,
     ClickHouse 23.8/24.8/26.x).
 
+25. ER diagram (`app/er.rs`, `MainTab::ErDiagram`, `icons/er.svg`) and migration scripts
+    (`app/sync.rs` + `core/sync.rs::diff_schema`): the ER tab reads `list_tables` +
+    `table_schema` through a limited-concurrency loader (`ER_LOAD_CONCURRENCY`) and caches the
+    `ErGraph` per profile/database (`ErCache`). Cards show PK/FK flags, column types and
+    nullability; edges pair `ForeignKeyDef::columns` with `referenced_columns` positionally,
+    with placeholder cards for external/unloaded tables. Rendered through GPUI's `paint` API
+    (topological layout, zoom/pan, card drag with layout persisted in `settings.json`, hover
+    neighbour highlight + cascade actions, 1-hop filter, SVG and Graphviz `.dot` export), and
+    dragging a column onto another column creates a foreign key through `save_table_schema`.
+    The sync workbench's `Sql` tab emits versioned scripts (version, timestamp, content
+    fingerprint, mode/scope header), wraps them in `BEGIN`/`COMMIT` where the target dialect
+    supports DDL transactions, offers structure-only generation and `open_migration_in_editor`,
+    produces `cross_engine_draft` SQL with a review warning for existing tables across engines,
+    records full before/after definitions in `SchemaChange.detail`, and optionally emits
+    idempotent (`IF [NOT] EXISTS`) statements plus a `Down` rollback section. Full design and
+    task mapping live in `docs/ER图与迁移脚本规划.md`.
+    (The diagram's right-click menu 打开 / 设计 / 复制 DDL was not implemented; double-click
+    navigation and the hover action bar cover it instead.)
+
 Still out of scope: engines other than MySQL, MariaDB, SQLite, SQL Server, PostgreSQL, Oracle,
 ClickHouse and Redis, and the disabled placeholder UI
 (the `Design/New/Delete Table` toolbar buttons and the query editor's `Query Builder`/`Snippets`
