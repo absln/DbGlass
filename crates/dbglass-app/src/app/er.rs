@@ -430,9 +430,10 @@ fn svg_document(graph: &ErGraph) -> String {
 viewBox=\"0 0 {width:.0} {height:.0}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#1e1e1e\"/>\n"
     );
     for edge in &graph.edges {
-        let from = graph.tables.iter().position(|table| {
-            table.schema == edge.from_schema && table.name == edge.from_table
-        });
+        let from = graph
+            .tables
+            .iter()
+            .position(|table| table.schema == edge.from_schema && table.name == edge.from_table);
         let to = graph
             .tables
             .iter()
@@ -499,10 +500,18 @@ fn dot_document(graph: &ErGraph) -> String {
                 .columns
                 .iter()
                 .map(|column| {
-                    format!("{}{}", if column.primary_key { "PK " } else { "" }, column.name)
+                    format!(
+                        "{}{}",
+                        if column.primary_key { "PK " } else { "" },
+                        column.name
+                    )
                 })
                 .collect();
-            format!("{}\\n{}", escape_dot(&table.name), escape_dot(&columns.join(" | ")))
+            format!(
+                "{}\\n{}",
+                escape_dot(&table.name),
+                escape_dot(&columns.join(" | "))
+            )
         };
         out.push_str(&format!(
             "  \"{}.{}\" [label=\"{}\"];\n",
@@ -514,7 +523,10 @@ fn dot_document(graph: &ErGraph) -> String {
     for edge in &graph.edges {
         let mut attributes = String::new();
         if !edge.on_delete.is_empty() {
-            attributes.push_str(&format!(" [label=\"on delete {}\"]", escape_dot(&edge.on_delete)));
+            attributes.push_str(&format!(
+                " [label=\"on delete {}\"]",
+                escape_dot(&edge.on_delete)
+            ));
         }
         out.push_str(&format!(
             "  \"{}.{}\" -> \"{}.{}\"{};\n",
@@ -705,7 +717,9 @@ impl AppView {
                 match graph {
                     Some(graph) => {
                         view.er.progress = progress.clone();
-                        view.er.cache.insert(&profile, &scope.database, graph.clone());
+                        view.er
+                            .cache
+                            .insert(&profile, &scope.database, graph.clone());
                         view.er.graph = Some(graph);
                         view.er.scope = Some(scope.clone());
                         view.er.error = None;
@@ -879,8 +893,18 @@ impl AppView {
                 }
             })
             .unwrap_or_default();
-        let tables = self.er.graph.as_ref().map(|graph| graph.tables.len()).unwrap_or(0);
-        let edges = self.er.graph.as_ref().map(|graph| graph.edges.len()).unwrap_or(0);
+        let tables = self
+            .er
+            .graph
+            .as_ref()
+            .map(|graph| graph.tables.len())
+            .unwrap_or(0);
+        let edges = self
+            .er
+            .graph
+            .as_ref()
+            .map(|graph| graph.edges.len())
+            .unwrap_or(0);
         let only_related = self.er.only_related;
 
         let mut toolbar = div()
@@ -935,18 +959,12 @@ impl AppView {
             ("er-zoom-out", t!("er.zoom_out").to_string(), -0.1),
             ("er-zoom-in", t!("er.zoom_in").to_string(), 0.1),
         ] {
-            toolbar = toolbar.child(ui::button(
-                id,
-                label,
-                ButtonKind::Normal,
-                theme,
-                {
-                    let weak = weak.clone();
-                    move |_event: &ClickEvent, _window, cx: &mut App| {
-                        let _ = weak.update(cx, |app, cx| app.er_zoom(delta, cx));
-                    }
-                },
-            ));
+            toolbar = toolbar.child(ui::button(id, label, ButtonKind::Normal, theme, {
+                let weak = weak.clone();
+                move |_event: &ClickEvent, _window, cx: &mut App| {
+                    let _ = weak.update(cx, |app, cx| app.er_zoom(delta, cx));
+                }
+            }));
         }
         toolbar = toolbar.child(ui::button(
             "er-reset",
@@ -999,18 +1017,12 @@ impl AppView {
             ("er-export-svg", t!("er.export_svg").to_string(), false),
             ("er-export-dot", t!("er.export_dot").to_string(), true),
         ] {
-            toolbar = toolbar.child(ui::button(
-                id,
-                label,
-                ButtonKind::Normal,
-                theme,
-                {
-                    let weak = weak.clone();
-                    move |_event: &ClickEvent, _window, cx: &mut App| {
-                        let _ = weak.update(cx, |app, cx| app.er_export(dot, cx));
-                    }
-                },
-            ));
+            toolbar = toolbar.child(ui::button(id, label, ButtonKind::Normal, theme, {
+                let weak = weak.clone();
+                move |_event: &ClickEvent, _window, cx: &mut App| {
+                    let _ = weak.update(cx, |app, cx| app.er_export(dot, cx));
+                }
+            }));
         }
         if let Some(note) = self.er.note.clone() {
             toolbar = toolbar.child(
@@ -1025,8 +1037,16 @@ impl AppView {
         }
 
         let body: AnyElement = if self.er.loading {
-            let done = self.er.progress.done.load(std::sync::atomic::Ordering::Relaxed);
-            let total = self.er.progress.total.load(std::sync::atomic::Ordering::Relaxed);
+            let done = self
+                .er
+                .progress
+                .done
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let total = self
+                .er
+                .progress
+                .total
+                .load(std::sync::atomic::Ordering::Relaxed);
             div()
                 .flex()
                 .flex_1()
@@ -1086,7 +1106,6 @@ impl AppView {
             .into_any_element()
     }
 }
-
 
 /// The diagram itself: edges painted natively under the cards, cards as ordinary elements so their
 /// text wraps and clips the way the rest of the UI does.
@@ -1176,10 +1195,7 @@ impl AppView {
             (Some((node, row)), Some(pointer)) => Some((
                 (
                     boxes[node].0 + boxes[node].2,
-                    boxes[node].1
-                        + ER_NODE_HEADER
-                        + ER_NODE_PAD
-                        + (row as f32 + 0.5) * ER_NODE_ROW,
+                    boxes[node].1 + ER_NODE_HEADER + ER_NODE_PAD + (row as f32 + 0.5) * ER_NODE_ROW,
                 ),
                 pointer,
             )),
@@ -1202,13 +1218,11 @@ impl AppView {
                     let mut path = PathBuilder::stroke(px(if *lit { 2.0 } else { 1.5 } * zoom));
                     path.move_to(start);
                     let bend = (end.x - start.x).abs() * 0.4 + px(4.0);
-                    path.curve_to(
-                        point(end.x - bend, end.y),
-                        point(start.x + bend, start.y),
-                    );
+                    path.curve_to(point(end.x - bend, end.y), point(start.x + bend, start.y));
                     if let Ok(path) = path.build() {
                         let color = if *lit { brand } else { line_color };
-                        window.paint_path(path, rgba((color << 8) | if *lit { 0xdd } else { 0x99 }));
+                        window
+                            .paint_path(path, rgba((color << 8) | if *lit { 0xdd } else { 0x99 }));
                     }
                 }
             },
@@ -1354,11 +1368,15 @@ impl AppView {
                         }),
                     );
                 }
-                row = row.child(div().flex_none().w(px(12.0 * zoom)).when(column.primary_key, |slot| {
-                    slot.child(
-                        tree_icon("icons/primary_key.svg", theme.icon_tables).w(px(11.0 * zoom)),
-                    )
-                }));
+                row = row.child(div().flex_none().w(px(12.0 * zoom)).when(
+                    column.primary_key,
+                    |slot| {
+                        slot.child(
+                            tree_icon("icons/primary_key.svg", theme.icon_tables)
+                                .w(px(11.0 * zoom)),
+                        )
+                    },
+                ));
                 row = row
                     .child(
                         div()
@@ -1397,17 +1415,20 @@ impl AppView {
         let hit_origin = self.er.origin.clone();
         let drop_origin = self.er.origin.clone();
         // A finished link drag asks before it changes the target's schema.
-        let offer = self.er.link_offer.and_then(|(from, from_column, to, to_column)| {
-            let child = graph.tables.get(from)?;
-            let parent = graph.tables.get(to)?;
-            Some(format!(
-                "{}.{} → {}.{}",
-                child.name,
-                child.columns.get(from_column)?.name,
-                parent.name,
-                parent.columns.get(to_column)?.name
-            ))
-        });
+        let offer = self
+            .er
+            .link_offer
+            .and_then(|(from, from_column, to, to_column)| {
+                let child = graph.tables.get(from)?;
+                let parent = graph.tables.get(to)?;
+                Some(format!(
+                    "{}.{} → {}.{}",
+                    child.name,
+                    child.columns.get(from_column)?.name,
+                    parent.name,
+                    parent.columns.get(to_column)?.name
+                ))
+            });
         let mut link_bar = div()
             .absolute()
             .left(px(16.0))
@@ -1541,56 +1562,58 @@ impl AppView {
                     ));
                 }),
             )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                let pointer = (f32::from(event.position.x), f32::from(event.position.y));
-                let mut changed = false;
-                if let Some((index, start_x, start_y, offset_x, offset_y)) = this.er.drag_node {
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                    let pointer = (f32::from(event.position.x), f32::from(event.position.y));
+                    let mut changed = false;
+                    if let Some((index, start_x, start_y, offset_x, offset_y)) = this.er.drag_node {
+                        let zoom = this.er.zoom.max(0.01);
+                        this.er.positions.insert(
+                            index,
+                            (
+                                offset_x + (pointer.0 - start_x) / zoom,
+                                offset_y + (pointer.1 - start_y) / zoom,
+                            ),
+                        );
+                        changed = true;
+                    } else if let Some((start_x, start_y, pan_x, pan_y)) = this.er.drag {
+                        this.er.pan = (pan_x + pointer.0 - start_x, pan_y + pointer.1 - start_y);
+                        changed = true;
+                    }
+                    let (origin_x, origin_y) = hit_origin.get();
                     let zoom = this.er.zoom.max(0.01);
-                    this.er.positions.insert(
-                        index,
-                        (
-                            offset_x + (pointer.0 - start_x) / zoom,
-                            offset_y + (pointer.1 - start_y) / zoom,
-                        ),
+                    let local = (
+                        (pointer.0 - origin_x - this.er.pan.0) / zoom,
+                        (pointer.1 - origin_y - this.er.pan.1) / zoom,
                     );
-                    changed = true;
-                } else if let Some((start_x, start_y, pan_x, pan_y)) = this.er.drag {
-                    this.er.pan = (pan_x + pointer.0 - start_x, pan_y + pointer.1 - start_y);
-                    changed = true;
-                }
-                let (origin_x, origin_y) = hit_origin.get();
-                let zoom = this.er.zoom.max(0.01);
-                let local = (
-                    (pointer.0 - origin_x - this.er.pan.0) / zoom,
-                    (pointer.1 - origin_y - this.er.pan.1) / zoom,
-                );
-                if this.er.link_from.is_some() {
-                    this.er.link_pointer = Some(local);
-                    cx.notify();
-                    return;
-                }
-                let hit = layout(&ErGraph {
-                    tables: hit_tables.clone(),
-                    edges: Vec::new(),
-                })
-                .iter()
-                .enumerate()
-                .find(|(index, (x, y, width, height))| {
-                    let (dx, dy) = this.er.positions.get(index).copied().unwrap_or((0.0, 0.0));
-                    local.0 >= *x + dx
-                        && local.0 <= *x + dx + width
-                        && local.1 >= *y + dy
-                        && local.1 <= *y + dy + height
-                })
-                .map(|(index, _)| index);
-                if this.er.hover != hit {
-                    this.er.hover = hit;
-                    changed = true;
-                }
-                if changed {
-                    cx.notify();
-                }
-            }))
+                    if this.er.link_from.is_some() {
+                        this.er.link_pointer = Some(local);
+                        cx.notify();
+                        return;
+                    }
+                    let hit = layout(&ErGraph {
+                        tables: hit_tables.clone(),
+                        edges: Vec::new(),
+                    })
+                    .iter()
+                    .enumerate()
+                    .find(|(index, (x, y, width, height))| {
+                        let (dx, dy) = this.er.positions.get(index).copied().unwrap_or((0.0, 0.0));
+                        local.0 >= *x + dx
+                            && local.0 <= *x + dx + width
+                            && local.1 >= *y + dy
+                            && local.1 <= *y + dy + height
+                    })
+                    .map(|(index, _)| index);
+                    if this.er.hover != hit {
+                        this.er.hover = hit;
+                        changed = true;
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseUpEvent, _window, cx| {
@@ -1598,9 +1621,10 @@ impl AppView {
                     this.er.drag = None;
                     if let Some((index, _, _, _, _)) = dragged {
                         // A finished card drag is remembered, so the diagram reopens as it was left.
-                        if let (Some((dx, dy)), Some(scope)) =
-                            (this.er.positions.get(&index).copied(), this.er.scope.clone())
-                        {
+                        if let (Some((dx, dy)), Some(scope)) = (
+                            this.er.positions.get(&index).copied(),
+                            this.er.scope.clone(),
+                        ) {
                             if let (Some(table), Some(profile)) = (
                                 this.er
                                     .graph
@@ -1632,8 +1656,7 @@ impl AppView {
                     .iter()
                     .enumerate()
                     .map(|(index, (x, y, width, height))| {
-                        let (dx, dy) =
-                            this.er.positions.get(&index).copied().unwrap_or((0.0, 0.0));
+                        let (dx, dy) = this.er.positions.get(&index).copied().unwrap_or((0.0, 0.0));
                         (x + dx, y + dy, *width, *height)
                     })
                     .collect();
@@ -1668,8 +1691,14 @@ impl AppView {
             return;
         };
         let (Some(child_column), Some(parent_column)) = (
-            child.columns.get(from_column).map(|column| column.name.clone()),
-            parent.columns.get(to_column).map(|column| column.name.clone()),
+            child
+                .columns
+                .get(from_column)
+                .map(|column| column.name.clone()),
+            parent
+                .columns
+                .get(to_column)
+                .map(|column| column.name.clone()),
         ) else {
             return;
         };
@@ -1881,7 +1910,11 @@ mod tests {
         // Two columns of two: the second row starts below the first row's tallest card.
         assert!(boxes[2].1 >= boxes[0].1 + boxes[0].3);
         assert_eq!(boxes[2].0, boxes[0].0);
-        assert!(boxes.iter().all(|(_, _, width, height)| *width > 0.0 && *height > 0.0));
+        assert!(
+            boxes
+                .iter()
+                .all(|(_, _, width, height)| *width > 0.0 && *height > 0.0)
+        );
     }
 
     #[test]
@@ -1947,7 +1980,10 @@ mod tests {
         assert!(orders.contains(&index("users")));
         assert!(orders.contains(&index("items")));
         assert!(!orders.contains(&index("audit_log")));
-        assert_eq!(neighbor_set(&graph, index("audit_log")), HashSet::from([index("audit_log")]));
+        assert_eq!(
+            neighbor_set(&graph, index("audit_log")),
+            HashSet::from([index("audit_log")])
+        );
     }
 
     #[test]

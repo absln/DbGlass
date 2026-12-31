@@ -3999,7 +3999,8 @@ impl AppView {
                         )
                     })
                     .when(self.sync.mode.uses_schema() && !loading, |panel| {
-                        let mut options = div().flex().flex_row().flex_none().items_center().gap_4();
+                        let mut options =
+                            div().flex().flex_row().flex_none().items_center().gap_4();
                         for (id, label, on) in [
                             (
                                 "sync-migration-idempotent",
@@ -5502,12 +5503,7 @@ impl AppView {
                         .items_center()
                         .gap_2()
                         .text_size(px(11.5))
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(theme.text))
-                                .child(summary),
-                        )
+                        .child(div().flex_none().text_color(rgb(theme.text)).child(summary))
                         .child(
                             div()
                                 .flex_1()
@@ -7072,7 +7068,9 @@ const MIGRATION_SCRIPT_VERSION: u32 = 1;
 /// The statements that open and close the script's single transaction, when the target engine can
 /// roll its DDL back. MySQL, Oracle and ClickHouse commit DDL implicitly, so wrapping them would
 /// promise a rollback that never happens.
-fn migration_transaction_statements(dialect: DriverDialect) -> Option<(&'static str, &'static str)> {
+fn migration_transaction_statements(
+    dialect: DriverDialect,
+) -> Option<(&'static str, &'static str)> {
     match dialect {
         DriverDialect::Postgres | DriverDialect::Sqlite | DriverDialect::DuckDb => {
             Some(("BEGIN;", "COMMIT;"))
@@ -7177,7 +7175,10 @@ check each statement before uncommenting\n"
 fn supports_if_exists(dialect: DriverDialect) -> bool {
     matches!(
         dialect,
-        DriverDialect::Mysql | DriverDialect::Postgres | DriverDialect::Sqlite | DriverDialect::DuckDb
+        DriverDialect::Mysql
+            | DriverDialect::Postgres
+            | DriverDialect::Sqlite
+            | DriverDialect::DuckDb
     )
 }
 
@@ -7322,9 +7323,15 @@ fn restore_column(
         }
         DriverDialect::Oracle => format!("ALTER TABLE {table} MODIFY ({definition});"),
         DriverDialect::Sqlite => return None,
-        DriverDialect::Postgres | DriverDialect::SqlServer | DriverDialect::DuckDb
+        DriverDialect::Postgres
+        | DriverDialect::SqlServer
+        | DriverDialect::DuckDb
         | DriverDialect::Generic => {
-            format!("ALTER TABLE {table} ALTER COLUMN {} TYPE {};", name, column_type_text(column))
+            format!(
+                "ALTER TABLE {table} ALTER COLUMN {} TYPE {};",
+                name,
+                column_type_text(column)
+            )
         }
     };
     Some(format!("{statement}\n"))
@@ -8200,7 +8207,10 @@ mod tests {
             DriverDialect::DuckDb,
             DriverDialect::SqlServer,
         ] {
-            assert!(migration_transaction_statements(dialect).is_some(), "{dialect:?}");
+            assert!(
+                migration_transaction_statements(dialect).is_some(),
+                "{dialect:?}"
+            );
         }
         for dialect in [
             DriverDialect::Mysql,
@@ -8208,13 +8218,17 @@ mod tests {
             DriverDialect::ClickHouse,
             DriverDialect::Generic,
         ] {
-            assert!(migration_transaction_statements(dialect).is_none(), "{dialect:?}");
+            assert!(
+                migration_transaction_statements(dialect).is_none(),
+                "{dialect:?}"
+            );
         }
     }
 
     #[test]
     fn the_transaction_wraps_the_whole_script_including_its_header() {
-        let script = "-- DbGlass migration script\n\n-- table: users\nCREATE TABLE users (id int);\n";
+        let script =
+            "-- DbGlass migration script\n\n-- table: users\nCREATE TABLE users (id int);\n";
         let wrapped = wrap_migration_script(script, Some(("BEGIN;", "COMMIT;")));
         assert_eq!(
             wrapped,
@@ -8297,7 +8311,10 @@ mod tests {
         assert_eq!(idempotent_script(script, DriverDialect::Oracle), script);
         // Running it twice must not double the clause.
         assert_eq!(
-            idempotent_script(&idempotent_script(script, DriverDialect::Mysql), DriverDialect::Mysql),
+            idempotent_script(
+                &idempotent_script(script, DriverDialect::Mysql),
+                DriverDialect::Mysql
+            ),
             mysql
         );
     }
@@ -8350,7 +8367,10 @@ mod tests {
         let mut out = String::new();
         rollback_table_section(&existing, false, DriverDialect::Mysql, &mut out);
         assert!(out.contains("ALTER TABLE `users` DROP COLUMN `mfa`;"));
-        assert!(out.contains("ALTER TABLE `users` ADD COLUMN `legacy` varchar(32);"), "{out}");
+        assert!(
+            out.contains("ALTER TABLE `users` ADD COLUMN `legacy` varchar(32);"),
+            "{out}"
+        );
     }
 
     #[test]

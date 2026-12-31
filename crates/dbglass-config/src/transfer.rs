@@ -417,7 +417,9 @@ fn navicat_tunnel(values: &BTreeMap<String, String>) -> Option<TunnelLayer> {
 /// where the ciphertext matches the password length). A result that is not valid UTF-8 or holds a
 /// control character is rejected, so a wrong cipher choice cannot silently yield garbage.
 fn decrypt_navicat_password(value: &str) -> Option<String> {
-    let ciphertext = hex::decode(value.trim()).ok().filter(|bytes| !bytes.is_empty())?;
+    let ciphertext = hex::decode(value.trim())
+        .ok()
+        .filter(|bytes| !bytes.is_empty())?;
     if ciphertext.len() % 16 == 0
         && let Some(password) = decrypt_navicat_v2(&ciphertext)
         && plausible_password(&password)
