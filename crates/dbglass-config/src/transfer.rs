@@ -460,8 +460,9 @@ fn decrypt_navicat_v1(ciphertext: &[u8]) -> Option<String> {
     let mut current = block([0xff; 8], false);
     let rounds = ciphertext.len() / 8;
     let mut plaintext = Vec::with_capacity(ciphertext.len());
-    for chunk in ciphertext[..rounds * 8].chunks_exact(8) {
-        let mut decrypted = block(chunk.try_into().ok()?, true);
+    let (blocks, _) = ciphertext[..rounds * 8].as_chunks::<8>();
+    for chunk in blocks {
+        let mut decrypted = block(*chunk, true);
         for (index, byte) in chunk.iter().enumerate() {
             decrypted[index] ^= current[index];
             current[index] ^= byte;
