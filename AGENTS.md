@@ -212,8 +212,9 @@ not a later refactor.
   `latin1` and the server returns `?` for non-Latin text.
 - `crates/dbglass-config` — versioned settings/profiles plus encrypted secret storage in the
   OS config dir (`connections.json`, `settings.json`, `secrets.json`). Its `transfer` module owns
-  connection import/export: one JSON bundle (`format: "dbglass-connections"`) mapped onto a common
-  `TransferConnection`. `ConfigStore::new` honours
+  connection import/export: the export is one JSON bundle (`format: "dbglass-connections"`) mapped
+  onto a common `TransferConnection`; the import also reads Navicat's `*.ncx` XML. `ConfigStore::new`
+  honours
   `DBGLASS_CONFIG_DIR` (tests/portable installs) and `with_root` builds one at an
   explicit directory.
 - `crates/dbglass-app` — GPUI binary `DbGlass`: `src/app/` is the view/render layer, split
@@ -1082,8 +1083,10 @@ shadcn chrome described above. Implemented today:
 
 15. Connection import/export (`config::transfer` + `app/transfer.rs`): the New Connection dropdown
     and the connection tree's blank-area menu end with a separator, then 导入连接 and 导出连接.
-    Both use the app's own JSON bundle (`format: "dbglass-connections"`); 导入连接 opens a native
-    `.json` picker, parses on tokio's blocking pool, and adds the connections straight to the tree
+    Both use the app's own JSON bundle (`format: "dbglass-connections"`) for export; 导入连接 also
+    reads Navicat's `*.ncx` export (XML, passwords AES-128-CBC or Blowfish), told apart by the first
+    non-space character (`<`). The picker offers `.json` and `.ncx`, parses on tokio's blocking pool,
+    and adds the connections straight to the tree
     (deduplicated names, passwords written to the encrypted store, unsupported engines and
     undecryptable passwords counted and reported) — there is no preview step. The bundle carries the
     connection tree's `groups` (plus each connection's profile id) so an import restores the groups

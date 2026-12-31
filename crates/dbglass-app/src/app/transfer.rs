@@ -21,7 +21,10 @@ impl AppView {
         let title = t!("connection.import_connection").to_string();
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let Some(handle) = open_dialog(title, "JSON", &["json"]).pick_file().await else {
+            let Some(handle) = open_dialog(title, "JSON / NCX", &["json", "ncx"])
+                .pick_file()
+                .await
+            else {
                 return;
             };
             let path = handle.path().to_path_buf();

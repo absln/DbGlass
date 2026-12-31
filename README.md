@@ -69,7 +69,8 @@ MongoDB 数据库管理工具。它的界面布局和交互习惯对齐 Navicat�
 
 - **本地文件直开** —— 把 `.db` / `.sqlite` / `.duckdb` / `.parquet` 文件拖到窗口（或作为启动参数）即可建立连接并打开；Parquet 以 DuckDB 只读视图浏览，支持分页、筛选、排序和 SQL 查询。
 - **连接管理** —— 新建 / 编辑 / 删除、连接与密码提示、可拖拽的嵌套分组、按连接设置环境颜色
-  （红 / 黄 / 绿）、TLS 与 SSH / SOCKS5 / HTTP 隧道，以及连接的 JSON 文件导入 / 导出。密码在
+  （红 / 黄 / 绿）、TLS 与 SSH / SOCKS5 / HTTP 隧道，以及连接的导入 / 导出（导出为本应用自己的
+  JSON 文件，导入兼容 DbGlass 的 JSON 与 Navicat 的 `.ncx` 连接文件）。密码在
   磁盘上加密存储（XChaCha20-Poly1305），配置文件中不保存明文。
 - **数据库与模式** —— 枚举数据库，并在引擎支持时新建 / 编辑 / 删除；SQL Server、PostgreSQL
   和 Oracle 在连接树中以模式分层展示。

@@ -1,14 +1,25 @@
-//! Connection import/export: one JSON bundle (`format` / `version` header, the tree's groups, every
-//! connection's fields). Passwords are XChaCha20-Poly1305-encrypted with the app's built-in key
-//! when the export carries them.
+//! Connection import/export.
+//!
+//! The export is one JSON bundle (`format` / `version` header, the tree's groups, every connection's
+//! fields), with the passwords XChaCha20-Poly1305-encrypted with the app's built-in key when the
+//! export carries them.
+//!
+//! Import additionally reads Navicat's `*.ncx` export: XML whose `<Connection …/>` attributes carry
+//! the fields, with the password hex-encoded AES-128-CBC (Navicat 12+) or Blowfish (Navicat 11).
+//! The two are told apart by the first non-space character (`<` is XML).
 
 use std::collections::BTreeMap;
 
+use aes::Aes128;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use cbc::cipher::block_padding::Pkcs7;
+use cbc::cipher::{BlockDecryptMut, KeyIvInit};
 use chacha20poly1305::aead::{Aead, Generate, KeyInit as _};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use dbglass_core::{ConnectionOptions, ConnectionProfile};
+use dbglass_core::{
+    ConnectionOptions, ConnectionProfile, TlsMode, TunnelAuth, TunnelKind, TunnelLayer,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::GroupEntry;
@@ -19,6 +30,12 @@ pub const DBGLASS_FORMAT: &str = "dbglass-connections";
 pub const DBGLASS_VERSION: u32 = 1;
 /// The default file name offered by the export dialog.
 pub const DBGLASS_FILE_NAME: &str = "dbglass-connections.json";
+
+/// Navicat 12+'s password key/IV (AES-128-CBC).
+const NAVICAT_KEY: &[u8; 16] = b"libcckeylibcckey";
+const NAVICAT_IV: &[u8; 16] = b"libcciv libcciv ";
+/// Navicat 11's Blowfish key seed; its key is `SHA1` of this string.
+const NAVICAT_V1_KEY_SEED: &[u8] = b"3DC5CA39";
 
 /// One connection as read from (or written to) a bundle, mapped 1:1 onto [`ConnectionProfile`]
 /// apart from `driver` (a [`DriverId`](dbglass_core::DriverId) string) and the password.
@@ -92,8 +109,12 @@ pub enum TransferError {
     Parse(String),
 }
 
-/// Parse an exported bundle, decrypting the passwords it protects.
+/// Parse an imported file, decrypting the passwords it protects. The shape decides the reader:
+/// Navicat's XML starts with `<`, everything else is this app's own JSON bundle.
 pub fn parse(content: &str) -> Result<ParsedConnections, TransferError> {
+    if content.trim_start().starts_with('<') {
+        return parse_navicat(content);
+    }
     let mut file: ConnectionsFile =
         serde_json::from_str(content).map_err(|error| TransferError::Parse(error.to_string()))?;
     if file.format != DBGLASS_FORMAT {
@@ -117,6 +138,374 @@ pub fn parse(content: &str) -> Result<ParsedConnections, TransferError> {
         connections: file.connections,
         groups: file.groups,
         passwords_failed,
+    })
+}
+
+/// Read Navicat's `*.ncx` export: every `<Connection>` element is one connection. Entries whose
+/// engine this app has no driver for are skipped.
+fn parse_navicat(content: &str) -> Result<ParsedConnections, TransferError> {
+    let mut reader = quick_xml::Reader::from_str(content);
+    reader.config_mut().trim_text(true);
+
+    let mut parsed = ParsedConnections::default();
+    loop {
+        match reader.read_event() {
+            Err(error) => return Err(TransferError::Parse(format!("invalid XML: {error}"))),
+            Ok(quick_xml::events::Event::Eof) => break,
+            Ok(quick_xml::events::Event::Start(element))
+            | Ok(quick_xml::events::Event::Empty(element)) => {
+                if !element.name().as_ref().eq_ignore_ascii_case(b"Connection") {
+                    continue;
+                }
+                let mut values: BTreeMap<String, String> = BTreeMap::new();
+                for attribute in element.attributes().flatten() {
+                    let key = normalize_key(&String::from_utf8_lossy(attribute.key.as_ref()));
+                    let value = attribute
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .map(|value| value.into_owned())
+                        .unwrap_or_default();
+                    values.insert(key, value);
+                }
+                if let Some((connection, password_failed)) = navicat_connection(&values) {
+                    if password_failed {
+                        parsed.passwords_failed += 1;
+                    }
+                    parsed.connections.push(connection);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(parsed)
+}
+
+/// Map one Navicat `<Connection>`'s normalized attributes onto a transfer entry plus whether a
+/// password was present but could not be decrypted. `None` when the engine has no driver here.
+fn navicat_connection(values: &BTreeMap<String, String>) -> Option<(TransferConnection, bool)> {
+    let raw_type = pick(
+        values,
+        &[
+            "conntype",
+            "databasetype",
+            "driver",
+            "dbtype",
+            "connectiontype",
+            "type",
+        ],
+    )
+    .unwrap_or_default();
+    let port = pick(values, &["port", "serverport"])
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0);
+    let driver = navicat_driver(&raw_type, port)?;
+
+    let name = pick(
+        values,
+        &["connectionname", "name", "connname", "caption", "title"],
+    )
+    .filter(|name| !name.trim().is_empty())
+    .unwrap_or_else(|| driver.to_string());
+
+    let mut options: BTreeMap<String, String> = BTreeMap::new();
+    let mut settings = ConnectionOptions::default();
+
+    let host;
+    let username;
+    let mut database;
+    if driver == "sqlite" {
+        // A file engine stores its path in the profile's database field.
+        let file = pick(
+            values,
+            &[
+                "databasefile",
+                "databasefilename",
+                "filename",
+                "filepath",
+                "databasepath",
+                "dbfile",
+                "sqlitepath",
+                "path",
+                "database",
+            ],
+        )
+        .unwrap_or_default();
+        host = String::new();
+        username = String::new();
+        database = Some(file);
+    } else {
+        host = pick(
+            values,
+            &["host", "server", "hostname", "serverhost", "address"],
+        )
+        .unwrap_or_default();
+        username = pick(values, &["username", "user", "uid"]).unwrap_or_default();
+        database = pick(
+            values,
+            &[
+                "database",
+                "databasename",
+                "initialdatabase",
+                "servicename",
+                "schema",
+            ],
+        )
+        .filter(|value| !value.is_empty());
+        if driver == "oracle" {
+            if let Some(sid) = pick(values, &["sid"]).filter(|value| !value.is_empty()) {
+                database = Some(sid);
+                options.insert("oracle.connect_type".to_string(), "sid".to_string());
+            } else {
+                options.insert("oracle.connect_type".to_string(), "service".to_string());
+            }
+        }
+    }
+
+    let raw_password = pick(values, &["password"]).unwrap_or_default();
+    let password = decrypt_navicat_password(&raw_password).filter(|password| !password.is_empty());
+    let password_failed = !raw_password.trim().is_empty() && password.is_none();
+
+    if truthy(pick(values, &["ssl", "usessl"]).as_deref()) {
+        settings.tls.mode = TlsMode::Preferred;
+    }
+    if let Some(layer) = navicat_tunnel(values) {
+        settings.tunnel.push(layer);
+    }
+
+    Some((
+        TransferConnection {
+            id: None,
+            name,
+            driver: driver.to_string(),
+            host,
+            port: port.unwrap_or(0),
+            username,
+            database,
+            options,
+            settings,
+            password,
+            color: None,
+        },
+        password_failed,
+    ))
+}
+
+/// Navicat's numeric `ConnType` values, plus the engine names newer exports carry.
+fn navicat_driver(raw_type: &str, port: Option<u16>) -> Option<&'static str> {
+    match normalize_key(raw_type).as_str() {
+        "1" => Some("mysql"),
+        "2" => Some("postgresql"),
+        "3" => Some("sqlite"),
+        "4" => Some("oracle"),
+        "5" => Some("mariadb"),
+        "7" => Some("sqlserver"),
+        "" => None,
+        key => {
+            if key.contains("mariadb") {
+                Some("mariadb")
+            } else if key.contains("mysql") {
+                Some("mysql")
+            } else if key.contains("postgres") {
+                Some("postgresql")
+            } else if key.contains("sqlite") {
+                Some("sqlite")
+            } else if key.contains("sqlserver") || key.contains("mssql") {
+                Some("sqlserver")
+            } else if key.contains("oracle") {
+                Some("oracle")
+            } else if key.contains("odbc") {
+                Some("odbc")
+            } else {
+                port.and_then(|port| match port {
+                    3306 => Some("mysql"),
+                    5432 => Some("postgresql"),
+                    1433 => Some("sqlserver"),
+                    1521 => Some("oracle"),
+                    _ => None,
+                })
+            }
+        }
+    }
+}
+
+fn navicat_tunnel(values: &BTreeMap<String, String>) -> Option<TunnelLayer> {
+    let enabled = truthy(
+        pick(
+            values,
+            &[
+                "ssh",
+                "usessh",
+                "sshenabled",
+                "enablessh",
+                "usesshtunnel",
+                "sshtunnelenabled",
+            ],
+        )
+        .as_deref(),
+    );
+    if !enabled {
+        return None;
+    }
+    let host = pick(values, &["sshhost", "sshtunnelhost", "tunnelhost"])?;
+    let username = pick(
+        values,
+        &[
+            "sshusername",
+            "sshuser",
+            "sshtunnelusername",
+            "sshtunneluser",
+            "tunnelusername",
+        ],
+    )?;
+    if host.is_empty() || username.is_empty() {
+        return None;
+    }
+    let auth_value = normalize_key(
+        &pick(
+            values,
+            &[
+                "sshauthenmethod",
+                "sshauthmethod",
+                "sshauthenticationmethod",
+                "sshauthentication",
+                "sshauth",
+            ],
+        )
+        .unwrap_or_default(),
+    );
+    let key_path = pick(
+        values,
+        &[
+            "sshprivatekey",
+            "sshkeyfile",
+            "sshkeypath",
+            "sshidentityfile",
+            "sshtunnelprivatekey",
+        ],
+    )
+    .unwrap_or_default();
+    let uses_key =
+        auth_value.contains("key") || (!auth_value.contains("password") && !key_path.is_empty());
+    let password = if uses_key {
+        String::new()
+    } else {
+        pick(values, &["sshpassword", "sshtunnelpassword"])
+            .as_deref()
+            .and_then(decrypt_navicat_password)
+            .unwrap_or_default()
+    };
+    let port = pick(values, &["sshport", "sshtunnelport", "tunnelport"])
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .unwrap_or(22);
+    Some(TunnelLayer {
+        kind: TunnelKind::Ssh,
+        host,
+        port,
+        username,
+        password,
+        key_path: if uses_key { key_path } else { String::new() },
+        auth: if uses_key {
+            TunnelAuth::KeyFile
+        } else {
+            TunnelAuth::Password
+        },
+    })
+}
+
+/// Decrypt a Navicat password field. Navicat 11 and 12+ use different ciphers, so both are tried:
+/// AES-128-CBC first (12+, where the hex is a whole number of 16-byte blocks), then Blowfish (11,
+/// where the ciphertext matches the password length). A result that is not valid UTF-8 or holds a
+/// control character is rejected, so a wrong cipher choice cannot silently yield garbage.
+fn decrypt_navicat_password(value: &str) -> Option<String> {
+    let ciphertext = hex::decode(value.trim()).ok().filter(|bytes| !bytes.is_empty())?;
+    if ciphertext.len() % 16 == 0
+        && let Some(password) = decrypt_navicat_v2(&ciphertext)
+        && plausible_password(&password)
+    {
+        return Some(password);
+    }
+    decrypt_navicat_v1(&ciphertext).filter(|password| plausible_password(password))
+}
+
+/// Navicat 12+: AES-128-CBC with the fixed key/IV above.
+fn decrypt_navicat_v2(ciphertext: &[u8]) -> Option<String> {
+    let plaintext = cbc::Decryptor::<Aes128>::new(NAVICAT_KEY.into(), NAVICAT_IV.into())
+        .decrypt_padded_vec_mut::<Pkcs7>(ciphertext)
+        .ok()?;
+    String::from_utf8(plaintext).ok()
+}
+
+/// Navicat 11: Blowfish chained over ECB blocks. The key is `SHA1("3DC5CA39")` and the IV is the
+/// encryption of an all-`0xFF` block.
+fn decrypt_navicat_v1(ciphertext: &[u8]) -> Option<String> {
+    use blowfish::Blowfish;
+    use blowfish::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
+    use sha1::Digest as _;
+
+    let mut hasher = sha1::Sha1::new();
+    hasher.update(NAVICAT_V1_KEY_SEED);
+    let cipher: Blowfish = Blowfish::new_from_slice(&hasher.finalize()).ok()?;
+    let block = |value: [u8; 8], decrypt: bool| -> [u8; 8] {
+        let mut bytes = Block::<Blowfish>::from(value);
+        if decrypt {
+            cipher.decrypt_block(&mut bytes);
+        } else {
+            cipher.encrypt_block(&mut bytes);
+        }
+        bytes.into()
+    };
+
+    let mut current = block([0xff; 8], false);
+    let rounds = ciphertext.len() / 8;
+    let mut plaintext = Vec::with_capacity(ciphertext.len());
+    for chunk in ciphertext[..rounds * 8].chunks_exact(8) {
+        let mut decrypted = block(chunk.try_into().ok()?, true);
+        for (index, byte) in chunk.iter().enumerate() {
+            decrypted[index] ^= current[index];
+            current[index] ^= byte;
+        }
+        plaintext.extend_from_slice(&decrypted);
+    }
+    let leftover = &ciphertext[rounds * 8..];
+    if !leftover.is_empty() {
+        current = block(current, false);
+        plaintext.extend(leftover.iter().enumerate().map(|(i, b)| b ^ current[i]));
+    }
+    String::from_utf8(plaintext).ok()
+}
+
+/// Whether a decrypted password looks like real text: invalid UTF-8 is already rejected by
+/// [`String::from_utf8`], and this additionally rejects control characters.
+fn plausible_password(password: &str) -> bool {
+    !password.is_empty() && !password.chars().any(char::is_control)
+}
+
+/// Lower-case a key and drop every non-alphanumeric character, so `SSH_Host`, `sshHost` and
+/// `ssh host` all collapse to `sshhost`.
+fn normalize_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
+}
+
+/// The first non-empty value among `keys`, trimmed.
+fn pick(values: &BTreeMap<String, String>, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .filter_map(|key| values.get(*key))
+        .map(|value| value.trim())
+        .find(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Interpret a Navicat boolean flag (`1`/`true`/`yes`/`on`/`checked`).
+fn truthy(value: Option<&str>) -> bool {
+    value.is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "y" | "on" | "checked"
+        )
     })
 }
 
@@ -224,6 +613,7 @@ where
 mod tests {
     use super::*;
     use crate::ConnectionGroup;
+    use cbc::cipher::BlockEncryptMut;
 
     fn sample(name: &str, driver: &str, port: u16) -> TransferConnection {
         TransferConnection {
@@ -301,5 +691,101 @@ mod tests {
     fn a_foreign_format_is_rejected() {
         let text = r#"{"format":"other","version":1,"connections":[]}"#;
         assert!(parse(text).is_err());
+    }
+
+    /// Encrypt like Navicat 12+: AES-128-CBC + PKCS7, hex-encoded (upper-case).
+    fn encrypt_navicat(password: &str) -> String {
+        type Enc = cbc::Encryptor<Aes128>;
+        hex::encode_upper(
+            Enc::new(NAVICAT_KEY.into(), NAVICAT_IV.into())
+                .encrypt_padded_vec_mut::<cbc::cipher::block_padding::Pkcs7>(password.as_bytes()),
+        )
+    }
+
+    #[test]
+    fn navicat_decrypts_password_and_maps_fields() {
+        let password = encrypt_navicat("db-secret");
+        let text = format!(
+            r#"<Connections>
+  <Connection ConnType="MYSQL" ConnectionName="prod" Host="10.0.0.1" Port="3307" UserName="root" Password="{password}" Database="app"/>
+</Connections>"#
+        );
+        let parsed = parse(&text).unwrap();
+        assert_eq!(parsed.connections.len(), 1);
+        let connection = &parsed.connections[0];
+        assert_eq!(connection.name, "prod");
+        assert_eq!(connection.driver, "mysql");
+        assert_eq!(connection.host, "10.0.0.1");
+        assert_eq!(connection.port, 3307);
+        assert_eq!(connection.username, "root");
+        assert_eq!(connection.database, Some("app".to_string()));
+        assert_eq!(connection.password, Some("db-secret".to_string()));
+        assert_eq!(parsed.passwords_failed, 0);
+    }
+
+    #[test]
+    fn navicat_v1_and_v2_match_reference_samples() {
+        // Both samples come from `how-does-navicat-encrypt-password` and decode to the same string.
+        assert_eq!(
+            decrypt_navicat_password("B75D320B6211468D63EB3B67C9E85933").as_deref(),
+            Some("This is a test"),
+            "Navicat 12+ (AES)"
+        );
+        assert_eq!(
+            decrypt_navicat_password("0EA71F51DD37BFB60CCBA219BE3A").as_deref(),
+            Some("This is a test"),
+            "Navicat 11 (Blowfish)"
+        );
+    }
+
+    #[test]
+    fn navicat_sqlite_path_and_missing_password() {
+        let text = r#"<Connections>
+  <Connection ConnType="SQLite" Name="local" DatabaseFile="C:\data\demo.db"/>
+  <Connection ConnType="POSTGRESQL" Name="pg" Host="db" Port="5432"/>
+</Connections>"#;
+        let parsed = parse(text).unwrap();
+        assert_eq!(parsed.connections.len(), 2);
+        assert_eq!(parsed.connections[0].driver, "sqlite");
+        assert_eq!(
+            parsed.connections[0].database,
+            Some("C:\\data\\demo.db".to_string())
+        );
+        assert!(parsed.connections[0].host.is_empty());
+        assert_eq!(parsed.connections[1].driver, "postgresql");
+        assert_eq!(parsed.connections[1].password, None);
+    }
+
+    #[test]
+    fn navicat_skips_unsupported_engines() {
+        let text = r#"<Connections>
+  <Connection ConnType="MONGODB" Name="mongo" Host="localhost" Port="27017"/>
+  <Connection ConnType="ORACLE" Name="ora" Host="db" Port="1521" Database="ORCL"/>
+</Connections>"#;
+        let parsed = parse(text).unwrap();
+        assert_eq!(parsed.connections.len(), 1);
+        assert_eq!(parsed.connections[0].driver, "oracle");
+        assert_eq!(
+            parsed.connections[0].options.get("oracle.connect_type"),
+            Some(&"service".to_string())
+        );
+    }
+
+    #[test]
+    fn navicat_maps_ssh_tunnel() {
+        let ssh_password = encrypt_navicat("ssh-secret");
+        let text = format!(
+            r#"<Connections>
+  <Connection ConnType="MYSQL" Name="t" Host="db" SSH="true" SSH_Host="jump" SSH_Port="2202" SSH_UserName="deploy" SSH_AuthenMethod="PASSWORD" SSH_Password="{ssh_password}"/>
+</Connections>"#
+        );
+        let parsed = parse(&text).unwrap();
+        let tunnel = &parsed.connections[0].settings.tunnel;
+        assert_eq!(tunnel.len(), 1);
+        assert_eq!(tunnel[0].host, "jump");
+        assert_eq!(tunnel[0].port, 2202);
+        assert_eq!(tunnel[0].username, "deploy");
+        assert_eq!(tunnel[0].password, "ssh-secret");
+        assert_eq!(tunnel[0].auth, TunnelAuth::Password);
     }
 }
